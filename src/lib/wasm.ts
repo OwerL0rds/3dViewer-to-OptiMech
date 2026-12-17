@@ -7,7 +7,16 @@
  *   • OpenCascade (occt-import-js) — STEP/IGES/BREP → триангулированная сетка.
  */
 
-const asset = (path: string): string => new URL(`${import.meta.env.BASE_URL}vendor/${path}`, location.href).href;
+/**
+ * Каталог со статикой: в обычной сборке `vendor/` (dist/vendor/...),
+ * в «плоской» — пустая строка, все файлы лежат рядом с index.html.
+ */
+const VENDOR_BASE = import.meta.env.VITE_VENDOR_BASE ?? 'vendor/';
+
+const asset = (path: string): string => {
+    const relative = VENDOR_BASE ? `${VENDOR_BASE}${path}` : (path.split('/').pop() as string);
+    return new URL(`${import.meta.env.BASE_URL}${relative}`, location.href).href;
+};
 
 /** Шрифты для текста на чертежах (DXF). DejaVu покрывает кириллицу. */
 export const DXF_FONTS = [asset('fonts/DejaVuSans.ttf')];

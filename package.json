@@ -9,7 +9,8 @@
     "dev": "npm run assets && vite",
     "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "samples": "python3 tools/make_samples.py"
+    "samples": "python3 tools/make_samples.py",
+    "build:flat": "sh tools/build-flat.sh"
   },
   "dependencies": {
     "@mlightcad/libredwg-web": "0.9.12",
@@ -19,6 +20,7 @@
     "three": "0.186.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/three": "0.186.0",
     "typescript": "7.0.2",
     "vite": "8.4.4"

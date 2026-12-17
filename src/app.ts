@@ -14,6 +14,8 @@ import { icon } from './ui/icons';
 import type { MetaItem, ToolButton, ViewerHandle } from './viewers/types';
 
 const ASSET = import.meta.env.BASE_URL;
+/** В обычной сборке примеры лежат в samples/, в «плоской» — рядом с index.html. */
+const SAMPLES_BASE = import.meta.env.VITE_SAMPLES_BASE ?? 'samples/';
 
 const SAMPLES = [
     { file: 'detail-plate.dxf', title: 'Деталь: опорная плита', desc: 'DXF · слои, блоки, штриховка, текст' },
@@ -742,7 +744,7 @@ export class App {
     private async loadSample(file: string, title: string): Promise<void> {
         this.setOverlay('loading', 'Загрузка примера', title);
         try {
-            const response = await fetch(`${ASSET}samples/${file}`);
+            const response = await fetch(`${ASSET}${SAMPLES_BASE}${file}`);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const blob = await response.blob();
             this.hideOverlay();
