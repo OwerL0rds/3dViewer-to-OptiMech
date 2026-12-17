@@ -16,8 +16,9 @@ const copies = [
     // OpenCascade (occt-import-js): STEP / IGES / BREP → сетка
     ['node_modules/occt-import-js/dist/occt-import-js.js', 'public/vendor/occt/occt-import-js.js'],
     ['node_modules/occt-import-js/dist/occt-import-js.wasm', 'public/vendor/occt/occt-import-js.wasm'],
-    ['node_modules/occt-import-js/dist/license.occt.txt', 'public/vendor/occt/license.occt.txt'],
-    ['node_modules/occt-import-js/dist/license.occt-import-js.txt', 'public/vendor/occt/license.occt-import-js.txt'],
+    // лицензии OCCT (в части версий пакета их нет — файл необязательный)
+    ['node_modules/occt-import-js/dist/license.occt.txt', 'public/vendor/occt/license.occt.txt', true],
+    ['node_modules/occt-import-js/dist/license.occt-import-js.txt', 'public/vendor/occt/license.occt-import-js.txt', true],
     // Шрифт для текста на чертежах (нужна кириллица).
     // Лежит в репозитории (assets/fonts), чтобы сборка работала и на CI, где
     // системных шрифтов DejaVu может не быть.
@@ -25,11 +26,11 @@ const copies = [
 ];
 
 let copied = 0;
-for (const [from, to] of copies) {
+for (const [from, to, optional] of copies) {
     const src = isAbsolute(from) ? from : join(root, from);
     const dst = join(root, to);
     if (!existsSync(src)) {
-        console.warn(`[assets] пропущено (нет файла): ${from}`);
+        if (!optional) console.warn(`[assets] пропущено (нет файла): ${from}`);
         continue;
     }
     mkdirSync(dirname(dst), { recursive: true });
