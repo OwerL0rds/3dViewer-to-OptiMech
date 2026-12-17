@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vite/
+*.local
+.DS_Store
+
+# генерируется командой `npm run assets` из node_modules и assets/fonts
+public/vendor/
+
+# служебное
+*.zip
+
+# скриншоты дымовых тестов
+/screenshots/

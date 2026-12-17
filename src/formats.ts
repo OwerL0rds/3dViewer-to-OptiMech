@@ -1,0 +1,209 @@
+/**
+ * Реестр форматов: что умеем открывать, чем и насколько полно.
+ * Один источник истины для UI, фильтров файлового диалога и таблицы «Форматы».
+ */
+
+export type ViewerKind = 'dxf' | 'dwg' | 'model' | 'step' | 'pdf' | 'image' | 'unsupported';
+
+export type FormatStatus = 'ok' | 'warn' | 'no';
+
+export interface FormatSpec {
+    ext: string;
+    label: string;
+    kind: ViewerKind;
+    category: 'Чертежи' | '3D-модели' | 'Документы' | 'Прочее';
+    /** Чем открывается внутри браузера */
+    engine?: string;
+    status: FormatStatus;
+    /** Что делать, если формат «не очень» или не поддерживается */
+    hint?: string;
+}
+
+export const FORMATS: FormatSpec[] = [
+    // ---------------------------------------------------------- чертежи 2D
+    {
+        ext: 'dxf', label: 'AutoCAD DXF', kind: 'dxf', category: 'Чертежи',
+        engine: 'dxf-viewer (three.js)', status: 'ok',
+    },
+    {
+        ext: 'dwg', label: 'AutoCAD DWG', kind: 'dwg', category: 'Чертежи',
+        engine: 'LibreDWG (WebAssembly) → DXF', status: 'warn',
+        hint: 'DWG конвертируется в DXF прямо в браузере. Базовые чертежи (линии, блоки, размеры, слои, текст) открываются; 3D-тела, ACIS-объекты и внешние ссылки могут отображаться не полностью.',
+    },
+    {
+        ext: 'dwf', label: 'Autodesk DWF', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'DWF/DWFx — закрытый контейнер Autodesk. Откройте файл в Design Review / AutoCAD и сохраните как PDF или DXF.',
+    },
+    {
+        ext: 'dwfx', label: 'Autodesk DWFx', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'Сохраните из AutoCAD как PDF либо DXF.',
+    },
+    {
+        ext: 'dft', label: 'Solid Edge Draft', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'DFT — формат Solid Edge. В нём нет открытой спецификации, разобрать его в браузере нельзя. В Solid Edge: Файл → Сохранить как → DXF (или PDF). Тогда файл откроется здесь.',
+    },
+    {
+        ext: 'dgn', label: 'MicroStation DGN', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'Экспортируйте из MicroStation в DXF (Файл → Экспорт → CAD) или в PDF.',
+    },
+    {
+        ext: 'plt', label: 'HPGL / PLT', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'PLT — плоттерный язык. Пересохраните чертёж в DXF/PDF из CAD-программы.',
+    },
+    {
+        ext: 'hpgl', label: 'HPGL', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'Пересохраните чертёж в DXF/PDF.',
+    },
+    {
+        ext: 'dxb', label: 'AutoCAD DXB', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'Бинарный обменный формат AutoCAD: сохраните исходник в DXF.',
+    },
+    {
+        ext: 'slddrw', label: 'SolidWorks Drawing', kind: 'unsupported', category: 'Чертежи', status: 'no',
+        hint: 'SolidWorks: Файл → Сохранить как → DXF или PDF.',
+    },
+
+    // ------------------------------------------------------------ 3D-модели
+    { ext: 'stl', label: 'STL (сетка)', kind: 'model', category: '3D-модели', engine: 'three.js STLLoader', status: 'ok' },
+    { ext: 'obj', label: 'Wavefront OBJ', kind: 'model', category: '3D-модели', engine: 'three.js OBJLoader', status: 'ok' },
+    { ext: 'ply', label: 'Stanford PLY', kind: 'model', category: '3D-модели', engine: 'three.js PLYLoader', status: 'ok' },
+    { ext: 'gltf', label: 'glTF', kind: 'model', category: '3D-модели', engine: 'three.js GLTFLoader', status: 'ok' },
+    { ext: 'glb', label: 'glTF Binary', kind: 'model', category: '3D-модели', engine: 'three.js GLTFLoader', status: 'ok' },
+    { ext: 'fbx', label: 'Autodesk FBX', kind: 'model', category: '3D-модели', engine: 'three.js FBXLoader', status: 'ok' },
+    { ext: '3mf', label: '3D Manufacturing (3MF)', kind: 'model', category: '3D-модели', engine: 'three.js 3MFLoader', status: 'ok' },
+    { ext: 'dae', label: 'Collada', kind: 'model', category: '3D-модели', engine: 'three.js ColladaLoader', status: 'ok' },
+    {
+        ext: 'step', label: 'STEP (AP203/AP214)', kind: 'step', category: '3D-модели',
+        engine: 'OpenCascade (WebAssembly)', status: 'ok',
+    },
+    { ext: 'stp', label: 'STEP (AP203/AP214)', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
+    { ext: 'iges', label: 'IGES', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
+    { ext: 'igs', label: 'IGES', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
+    { ext: 'brep', label: 'OpenCascade BREP', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
+    {
+        ext: '3dm', label: 'Rhinoceros 3DM', kind: 'unsupported', category: '3D-модели', status: 'no',
+        hint: 'Экспортируйте из Rhino в STEP или OBJ.',
+    },
+    {
+        ext: 'sldprt', label: 'SolidWorks Part', kind: 'unsupported', category: '3D-модели', status: 'no',
+        hint: 'SolidWorks: Сохранить как → STEP (.step) или STL/3MF.',
+    },
+    {
+        ext: 'sldasm', label: 'SolidWorks Assembly', kind: 'unsupported', category: '3D-модели', status: 'no',
+        hint: 'Сохранить как → STEP или glTF/STL.',
+    },
+    { ext: 'ipt', label: 'Inventor Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
+    { ext: 'iam', label: 'Inventor Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
+    { ext: 'catpart', label: 'CATIA Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP (AP214).' },
+    { ext: 'catproduct', label: 'CATIA Product', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP (AP214).' },
+    { ext: 'prt', label: 'Creo / NX Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP или IGES.' },
+    { ext: 'asm', label: 'Creo Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
+    { ext: 'skp', label: 'SketchUp', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ/DAE.' },
+    {
+        ext: 'ifc', label: 'IFC (BIM)', kind: 'unsupported', category: '3D-модели', status: 'no',
+        hint: 'IFC пока не подключён. Экспорт в glTF или используйте отдельный IFC-вьюер (web-ifc).',
+    },
+    { ext: '3ds', label: '3D Studio', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в OBJ/glTF.' },
+    { ext: 'wrl', label: 'VRML', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ.' },
+
+    // ------------------------------------------------- документы и растры
+    { ext: 'pdf', label: 'PDF', kind: 'pdf', category: 'Документы', engine: 'pdf.js', status: 'ok' },
+    { ext: 'svg', label: 'SVG', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'png', label: 'PNG', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'jpg', label: 'JPEG', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'jpeg', label: 'JPEG', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'webp', label: 'WebP', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'gif', label: 'GIF', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'bmp', label: 'BMP', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    { ext: 'avif', label: 'AVIF', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
+    {
+        ext: 'tif', label: 'TIFF', kind: 'unsupported', category: 'Документы', status: 'no',
+        hint: 'TIFF браузеры не показывают. Сохраните скан в PNG/JPEG или PDF.',
+    },
+    {
+        ext: 'tiff', label: 'TIFF', kind: 'unsupported', category: 'Документы', status: 'no',
+        hint: 'Сохраните скан в PNG/JPEG или PDF.',
+    },
+];
+
+const BY_EXT = new Map<string, FormatSpec>(FORMATS.map((f) => [f.ext, f]));
+
+export const SUPPORTED_EXTS: string[] = FORMATS.filter((f) => f.status !== 'no').map((f) => f.ext);
+
+/** Значение атрибута accept для <input type=file> */
+export const FILE_ACCEPT = SUPPORTED_EXTS.map((e) => `.${e}`).join(',');
+
+/** ext по имени файла (нижний регистр, без точки) */
+export function extOf(name: string): string {
+    const clean = name.split(/[?#]/)[0];
+    const i = clean.lastIndexOf('.');
+    return i < 0 ? '' : clean.slice(i + 1).toLowerCase();
+}
+
+/** Спецификация формата по расширению (по умолчанию — «не поддерживается») */
+export function formatOf(ext: string): FormatSpec {
+    return (
+        BY_EXT.get(ext) ?? {
+            ext: ext || '?',
+            label: ext ? `Формат .${ext}` : 'Без расширения',
+            kind: 'unsupported',
+            category: 'Прочее',
+            status: 'no',
+            hint: 'Формат не распознан. Если это чертёж — сохраните его в DXF или PDF, если модель — в STEP, STL или glTF.',
+        }
+    );
+}
+
+/**
+ * Определение формата по содержимому — помогает, когда файл без расширения
+ * или расширение не совпадает с реальным содержимым.
+ */
+export function sniffFormat(head: Uint8Array, name = ''): string | null {
+    const ascii = (from: number, to: number) =>
+        new TextDecoder('latin1').decode(head.subarray(from, Math.min(to, head.length)));
+
+    const firstBytes = ascii(0, 16).replace(/^\uFEFF|^\u00EF\u00BB\u00BF/, '').trimStart();
+
+    if (firstBytes.startsWith('AC10') || firstBytes.startsWith('AC9')) return 'dwg';
+    if (firstBytes.startsWith('%PDF')) return 'pdf';
+    if (firstBytes.startsWith('glTF')) return 'glb';
+    if (firstBytes.startsWith('ISO-10303-21')) {
+        const schema = ascii(0, 2048).toUpperCase();
+        return schema.includes('IFC') ? 'ifc' : 'step';
+    }
+    if (head[0] === 0x50 && head[1] === 0x4b) {
+        // ZIP-контейнер: 3MF содержит 3D/3dmodel.model
+        const chunk = ascii(0, Math.min(4096, head.length));
+        return /3D\/3dmodel|_rels\/\.rels/.test(chunk) ? '3mf' : null;
+    }
+    if (firstBytes.startsWith('solid ') && /facet|endsolid/i.test(ascii(0, 512))) return 'stl';
+    if (/^0\s*$|^\s*0\s*[\r\n]+\s*SECTION/i.test(ascii(0, 200)) || /^\s*999[\r\n]/.test(ascii(0, 200))) return 'dxf';
+    if (firstBytes.startsWith('{') && /"asset"|"scenes"/.test(ascii(0, 512))) return 'gltf';
+    if (firstBytes.startsWith('ply')) return 'ply';
+    if (firstBytes.startsWith('#') && /collada/i.test(ascii(0, 200))) return 'dae';
+    if (/^<svg|^<\?xml[^>]*>\s*<svg/i.test(ascii(0, 300))) return 'svg';
+    if (head[0] === 0x89 && ascii(1, 4) === 'PNG') return 'png';
+    if (head[0] === 0xff && head[1] === 0xd8) return 'jpg';
+    if (firstBytes.startsWith('Kaydara FBX Binary')) return 'fbx';
+
+    // расширение как последняя подсказка
+    const ext = extOf(name);
+    return ext || null;
+}
+
+/** $INSUNITS из DXF → человекочитаемые единицы */
+export const INSUNITS: Record<number, { label: string; short: string; toMm: number }> = {
+    0: { label: 'без единиц', short: '—', toMm: 1 },
+    1: { label: 'дюймы', short: 'in', toMm: 25.4 },
+    2: { label: 'футы', short: 'ft', toMm: 304.8 },
+    4: { label: 'миллиметры', short: 'mm', toMm: 1 },
+    5: { label: 'сантиметры', short: 'cm', toMm: 10 },
+    6: { label: 'метры', short: 'm', toMm: 1000 },
+    8: { label: 'микродюймы', short: 'µin', toMm: 0.0000254 },
+    9: { label: 'милы', short: 'mil', toMm: 0.0254 },
+    10: { label: 'ярды', short: 'yd', toMm: 914.4 },
+    14: { label: 'дециметры', short: 'dm', toMm: 100 },
+    15: { label: 'декаметры', short: 'dam', toMm: 10000 },
+    16: { label: 'гектометры', short: 'hm', toMm: 100000 },
+    17: { label: 'гигаметры', short: 'Gm', toMm: 1e12 },
+};

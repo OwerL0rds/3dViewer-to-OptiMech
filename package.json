@@ -1,0 +1,26 @@
+{
+  "name": "cad-viewer",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Браузерный просмотрщик чертежей (DXF, DWG, PDF) и 3D-моделей (STL, STEP, OBJ, GLTF, ...) без загрузки файлов на сервер",
+  "type": "module",
+  "scripts": {
+    "assets": "node tools/copy-assets.mjs",
+    "dev": "npm run assets && vite",
+    "build": "npm run assets && tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "samples": "python3 tools/make_samples.py"
+  },
+  "dependencies": {
+    "@mlightcad/libredwg-web": "^0.9.12",
+    "occt-import-js": "^0.0.23",
+    "pdfjs-dist": "^5.6.205",
+    "three": "0.186.1",
+    "dxf-viewer": "^1.0.51"
+  },
+  "devDependencies": {
+    "@types/three": "0.186.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.0"
+  }
+}

@@ -1,0 +1,140 @@
+/**
+ * Просмотр растровых изображений и SVG: колесо — зум, перетаскивание — панорама.
+ */
+import { formatBytes } from '../lib/utils';
+import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
+
+export class ImageViewer implements ViewerHandle {
+    private container: HTMLElement;
+    private stage: HTMLElement;
+    private img: HTMLImageElement;
+    private scale = 1;
+    private offsetX = 0;
+    private offsetY = 0;
+    private dragging = false;
+    private start = { x: 0, y: 0 };
+    private natural = { width: 0, height: 0 };
+    private fileSize = 0;
+    private name = '';
+    private updateCallback: (() => void) | null = null;
+
+    constructor(container: HTMLElement, url: string, name: string, size: number) {
+        this.container = container;
+        this.fileSize = size;
+        this.name = name;
+
+        this.stage = document.createElement('div');
+        this.stage.className = 'image-stage';
+
+        this.img = document.createElement('img');
+        this.img.src = url;
+        this.img.alt = name;
+        this.img.draggable = false;
+        this.img.className = 'image-content';
+        this.img.onload = () => {
+            this.natural = { width: this.img.naturalWidth, height: this.img.naturalHeight };
+            this.fit();
+            this.updateCallback?.();
+        };
+
+        this.stage.appendChild(this.img);
+        container.appendChild(this.stage);
+
+        this.img.addEventListener('pointerdown', (event) => {
+            this.dragging = true;
+            this.start = { x: event.clientX - this.offsetX, y: event.clientY - this.offsetY };
+            this.img.setPointerCapture(event.pointerId);
+            this.stage.classList.add('grabbing');
+        });
+        this.img.addEventListener('pointermove', (event) => {
+            if (!this.dragging) return;
+            this.offsetX = event.clientX - this.start.x;
+            this.offsetY = event.clientY - this.start.y;
+            this.applyTransform();
+        });
+        const stop = () => {
+            this.dragging = false;
+            this.stage.classList.remove('grabbing');
+        };
+        this.img.addEventListener('pointerup', stop);
+        this.img.addEventListener('pointercancel', stop);
+        this.stage.addEventListener(
+            'wheel',
+            (event) => {
+                event.preventDefault();
+                const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+                this.scale = Math.min(Math.max(this.scale * factor, 0.05), 20);
+                this.applyTransform();
+            },
+            { passive: false },
+        );
+    }
+
+    private applyTransform(): void {
+        this.img.style.transform = `translate(${this.offsetX}px, ${this.offsetY}px) scale(${this.scale})`;
+    }
+
+    fit(): void {
+        const box = this.stage.getBoundingClientRect();
+        if (!this.natural.width || !box.width) return;
+        const scale = Math.min((box.width - 40) / this.natural.width, (box.height - 40) / this.natural.height);
+        this.scale = Math.max(0.02, Math.min(scale, 8));
+        this.offsetX = 0;
+        this.offsetY = 0;
+        this.applyTransform();
+    }
+
+    resize(): void {
+        /* «по размеру» пересчитываем только по кнопке */
+    }
+
+    panels(): PanelSection[] {
+        const items: MetaItem[] = [
+            {
+                label: 'Пиксели',
+                value: this.natural.width ? `${this.natural.width} × ${this.natural.height}` : '—',
+                mono: true,
+            },
+            { label: 'Размер', value: formatBytes(this.fileSize) },
+            { label: 'Масштаб', value: `${Math.round(this.scale * 100)}%`, mono: true },
+        ];
+        return [{ title: this.name.split('.').pop()?.toUpperCase() ?? 'Изображение', items }];
+    }
+
+    toolbar(): ToolButton[] {
+        return [
+            { id: 'fit', label: 'Вписать', icon: 'fit', group: 'view', onClick: () => this.fit() },
+            {
+                id: 'zoom-in', label: 'Крупнее', icon: 'zoom-in', group: 'view',
+                onClick: () => {
+                    this.scale = Math.min(this.scale * 1.25, 20);
+                    this.applyTransform();
+                },
+            },
+            {
+                id: 'zoom-out', label: 'Мельче', icon: 'zoom-out', group: 'view',
+                onClick: () => {
+                    this.scale = Math.max(this.scale / 1.25, 0.05);
+                    this.applyTransform();
+                },
+            },
+        ];
+    }
+
+    statusText(): string {
+        return `${this.natural.width}×${this.natural.height} · ${Math.round(this.scale * 100)}%`;
+    }
+
+    async screenshot(): Promise<Blob | null> {
+        return null;
+    }
+
+    onUpdate(callback: () => void): void {
+        this.updateCallback = callback;
+    }
+
+    destroy(): void {
+        this.img.src = '';
+        this.container.innerHTML = '';
+    }
+}

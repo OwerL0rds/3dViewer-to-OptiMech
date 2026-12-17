@@ -1,0 +1,543 @@
+/**
+ * Просмотр 3D: сеточные форматы (STL, OBJ, PLY, glTF/GLB, FBX, 3MF, Collada)
+ * и «тяжёлые» CAD-форматы через OpenCascade (STEP, IGES, BREP).
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { loadOcct } from '../lib/wasm';
+import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
+import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
+
+export interface ModelOpenOptions {
+    data: ArrayBuffer;
+    ext: string;
+    fileName: string;
+    onStatus(text: string, progress?: number): void;
+}
+
+const DEFAULT_MODEL_COLOR = 0xaebccb;
+
+export class Model3DViewer implements ViewerHandle {
+    private container: HTMLElement;
+    private renderer: THREE.WebGLRenderer;
+    private scene: THREE.Scene;
+    private camera: THREE.PerspectiveCamera;
+    private controls: OrbitControls;
+    private root = new THREE.Group();
+    private edgesGroup: THREE.Group | null = null;
+    private grid: THREE.GridHelper;
+    private axes: THREE.AxesHelper;
+    private observer: ResizeObserver;
+    private disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+    private baseMaterial: THREE.MeshStandardMaterial;
+    private edgeMaterial: THREE.LineBasicMaterial;
+
+    private wireframe = false;
+    private edgesEnabled = false;
+    private gridEnabled = true;
+    private axesEnabled = true;
+    private cameraDir = new THREE.Vector3(1, 0.85, 1.15).normalize();
+
+    private stats = { parts: 0, triangles: 0, vertices: 0, loadMs: 0 };
+    private box = new THREE.Box3();
+    private partNames: string[] = [];
+    private formatLabel = '';
+    private pointCloud = false;
+    private rafId = 0;
+
+    private constructor(container: HTMLElement) {
+        this.container = container;
+
+        this.renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: true,
+            alpha: false,
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
+        this.renderer.domElement.style.display = 'block';
+        container.appendChild(this.renderer.domElement);
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color('#0d1117');
+
+        this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 10000);
+        this.camera.position.set(100, 80, 120);
+
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.09;
+        this.controls.screenSpacePanning = true;
+        this.controls.rotateSpeed = 0.9;
+        this.controls.zoomSpeed = 0.9;
+
+        // освещение: мягкое окружение + ключевой и заполняющий свет
+        this.scene.add(new THREE.HemisphereLight(0xffffff, 0x27303d, 1.5));
+        const key = new THREE.DirectionalLight(0xffffff, 2.2);
+        key.position.set(1, 2, 1.4);
+        this.scene.add(key);
+        const fill = new THREE.DirectionalLight(0xbdd4ff, 0.9);
+        fill.position.set(-1.4, 0.6, -1);
+        this.scene.add(fill);
+        const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+        rim.position.set(0, -1.2, -1);
+        this.scene.add(rim);
+
+        try {
+            // без HDR-карты окружения металлические поверхности выглядят «мертво»
+            void this.setupEnvironment();
+        } catch (error) {
+            console.warn('окружение недоступно', error);
+        }
+
+        this.baseMaterial = new THREE.MeshStandardMaterial({
+            color: DEFAULT_MODEL_COLOR,
+            metalness: 0.25,
+            roughness: 0.45,
+            side: THREE.DoubleSide,
+        });
+        this.edgeMaterial = new THREE.LineBasicMaterial({ color: 0x101820, transparent: true, opacity: 0.55 });
+
+        this.grid = new THREE.GridHelper(100, 20, 0x2a3a4c, 0x1b2632);
+        this.grid.material.depthWrite = false;
+        this.axes = new THREE.AxesHelper(50);
+        (this.axes.material as THREE.Material).depthWrite = false;
+
+        this.scene.add(this.grid, this.axes, this.root);
+
+        this.observer = new ResizeObserver(() => this.resize());
+        this.observer.observe(container);
+
+        this.animate = this.animate.bind(this);
+        this.rafId = requestAnimationFrame(this.animate);
+    }
+
+    private async setupEnvironment(): Promise<void> {
+        const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.55;
+        pmrem.dispose();
+    }
+
+    static async create(container: HTMLElement, options: ModelOpenOptions): Promise<Model3DViewer> {
+        const viewer = new Model3DViewer(container);
+        await viewer.load(options);
+        return viewer;
+    }
+
+    /* ------------------------------------------------------------- загрузка */
+    private async load({ data, ext, onStatus }: ModelOpenOptions): Promise<void> {
+        const started = performance.now();
+        onStatus('Разбор модели…');
+
+        let object: THREE.Object3D;
+        switch (ext) {
+            case 'stl':
+                object = this.wrapGeometry(await this.parseStl(data));
+                break;
+            case 'ply':
+                object = this.wrapGeometry(await this.parsePly(data));
+                break;
+            case 'obj':
+                object = await this.parseObj(data);
+                break;
+            case 'gltf':
+            case 'glb':
+                object = await this.parseGltf(data);
+                break;
+            case 'fbx':
+                object = await this.parseFbx(data);
+                break;
+            case '3mf':
+                object = await this.parse3mf(data);
+                break;
+            case 'dae':
+                object = await this.parseCollada(data);
+                break;
+            case 'step':
+            case 'stp':
+            case 'iges':
+            case 'igs':
+            case 'brep':
+                object = await this.parseCad(data, ext, onStatus);
+                break;
+            default:
+                throw new Error(`Формат .${ext} не поддерживается 3D-просмотрщиком`);
+        }
+
+        this.formatLabel = ext.toUpperCase();
+        this.root.add(object);
+        this.root.updateMatrixWorld(true);
+
+        this.collectStats();
+        if (this.box.isEmpty()) throw new Error('В файле не найдено геометрии для отображения');
+
+        if (this.edgesEnabled) this.buildEdges();
+        this.applyWireframe();
+        this.stats.loadMs = performance.now() - started;
+
+        onStatus('Отрисовка…');
+        requestAnimationFrame(() => {
+            this.resize();
+            this.frame(this.cameraDir);
+        });
+    }
+
+    private wrapGeometry(geometry: THREE.BufferGeometry): THREE.Object3D {
+        const material = this.baseMaterial.clone();
+        if (geometry.getAttribute('color')) {
+            material.vertexColors = true;
+            material.color.set(0xffffff);
+        }
+        this.disposables.push(geometry, material);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = 'geometry';
+        this.partNames.push('Модель');
+        return mesh;
+    }
+
+    private async parseStl(data: ArrayBuffer): Promise<THREE.BufferGeometry> {
+        const { STLLoader } = await import('three/addons/loaders/STLLoader.js');
+        const geometry = new STLLoader().parse(data);
+        geometry.computeVertexNormals?.();
+        return geometry;
+    }
+
+    private async parsePly(data: ArrayBuffer): Promise<THREE.BufferGeometry> {
+        const { PLYLoader } = await import('three/addons/loaders/PLYLoader.js');
+        const geometry = new PLYLoader().parse(data);
+        // облако точек: в PLY без граней индекса нет
+        this.pointCloud = !geometry.index && !geometry.getAttribute('normal');
+        return geometry;
+    }
+
+    private async parseObj(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js');
+        const text = new TextDecoder('utf-8').decode(data);
+        const group = new OBJLoader().parse(text);
+        let parts = 0;
+        group.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            parts++;
+            // OBJLoader отдаёт MeshPhongMaterial без карты — заменяем на аккуратный технический
+            if (!(mesh.material as THREE.MeshStandardMaterial)?.map) {
+                mesh.material = this.baseMaterial.clone();
+                this.disposables.push(mesh.material as THREE.Material);
+            }
+            this.disposables.push(mesh.geometry as THREE.BufferGeometry);
+        });
+        this.partNames.push(`Объектов: ${parts}`);
+        return group;
+    }
+
+    private async parseGltf(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const loader = new GLTFLoader();
+        const gltf = await new Promise<any>((resolve, reject) => {
+            loader.parse(data, '', resolve, reject);
+        });
+        return gltf.scene ?? gltf.scenes?.[0];
+    }
+
+    private async parseFbx(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js');
+        return new FBXLoader().parse(data, '');
+    }
+
+    private async parse3mf(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { ThreeMFLoader } = await import('three/addons/loaders/3MFLoader.js');
+        return new ThreeMFLoader().parse(data);
+    }
+
+    private async parseCollada(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { ColladaLoader } = await import('three/addons/loaders/ColladaLoader.js');
+        const text = new TextDecoder('utf-8').decode(data);
+        const result = new ColladaLoader().parse(text, '');
+        if (!result?.scene) throw new Error('Collada: сцена не найдена');
+        return result.scene;
+    }
+
+    private async parseCad(data: ArrayBuffer, ext: string, onStatus: (text: string) => void): Promise<THREE.Object3D> {
+        const occt = await loadOcct(onStatus);
+        onStatus('Триангуляция CAD-геометрии…');
+        const bytes = new Uint8Array(data);
+        const params = { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.0008, angularDeflection: 0.35 };
+        let result;
+        if (ext === 'step' || ext === 'stp') result = occt.ReadStepFile(bytes, params);
+        else if (ext === 'brep') result = occt.ReadBrepFile(bytes, params);
+        else result = occt.ReadIgesFile(bytes, params);
+
+        if (!result?.success || !result.meshes?.length) {
+            throw new Error('OpenCascade не смог прочитать файл: возможно, он повреждён или содержит только поверхности без тел');
+        }
+
+        const group = new THREE.Group();
+        result.meshes.forEach((mesh, index) => {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3));
+            if (mesh.attributes.normal) {
+                geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.attributes.normal.array, 3));
+            } else {
+                geometry.computeVertexNormals();
+            }
+            if (mesh.index?.array?.length) {
+                geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.index.array), 1));
+            }
+            const material = this.baseMaterial.clone();
+            if (Array.isArray(mesh.color) && mesh.color.length >= 3) {
+                material.color = new THREE.Color(mesh.color[0], mesh.color[1], mesh.color[2]);
+            }
+            this.disposables.push(geometry, material);
+            const part = new THREE.Mesh(geometry, material);
+            part.name = mesh.name || `Деталь ${index + 1}`;
+            group.add(part);
+        });
+        const named = result.meshes.map((m, i) => m.name || `Деталь ${i + 1}`);
+        this.partNames.push(...named);
+        return group;
+    }
+
+    /* ------------------------------------------------------------- статистика */
+    private collectStats(): void {
+        let triangles = 0;
+        let vertices = 0;
+        let parts = 0;
+        this.box.makeEmpty();
+        this.root.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!(mesh as unknown as { isMesh?: boolean }).isMesh || !mesh.geometry) {
+                if ((child as THREE.Points).isPoints) parts++;
+                return;
+            }
+            parts++;
+            const geometry = mesh.geometry as THREE.BufferGeometry;
+            const position = geometry.getAttribute('position');
+            vertices += position?.count ?? 0;
+            triangles += geometry.index ? geometry.index.count / 3 : (position?.count ?? 0) / 3;
+            geometry.computeBoundingBox();
+            if (geometry.boundingBox) {
+                const box = geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+                this.box.union(box);
+            }
+        });
+        this.stats = { parts, triangles: Math.round(triangles), vertices, loadMs: this.stats.loadMs };
+    }
+
+    /* ---------------------------------------------------------------- камера */
+    private frame(direction: THREE.Vector3): void {
+        if (this.box.isEmpty()) return;
+        const size = this.box.getSize(new THREE.Vector3());
+        const center = this.box.getCenter(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z) || 1;
+        const fov = (this.camera.fov * Math.PI) / 180;
+        const distance = (maxDim / 2 / Math.sin(fov / 2)) * 1.25;
+
+        this.cameraDir.copy(direction).normalize();
+        this.camera.position.copy(center).addScaledVector(this.cameraDir, distance);
+        this.camera.near = Math.max(distance / 2000, 0.001);
+        this.camera.far = distance * 40 + maxDim * 10;
+        this.camera.updateProjectionMatrix();
+
+        this.controls.target.copy(center);
+        this.controls.minDistance = maxDim * 0.02;
+        this.controls.maxDistance = distance * 12;
+        this.controls.update();
+
+        // сетка и оси — в масштабе модели
+        const gridSize = maxDim * 1.6;
+        this.grid.scale.setScalar(gridSize / 100);
+        this.grid.position.set(center.x, this.box.min.y - maxDim * 0.002, center.z);
+        this.axes.scale.setScalar((maxDim * 0.5) / 50);
+        this.axes.position.copy(center);
+        this.axes.position.y = this.box.min.y;
+    }
+
+    fit(): void {
+        this.frame(this.cameraDir);
+    }
+
+    private setView(direction: THREE.Vector3): void {
+        this.frame(direction);
+    }
+
+    resize(): void {
+        const width = this.container.clientWidth;
+        const height = this.container.clientHeight;
+        if (!width || !height) return;
+        this.renderer.setSize(width, height, true);
+        this.camera.aspect = width / height;
+        this.camera.updateProjectionMatrix();
+    }
+
+    /* ---------------------------------------------------------------- рендер */
+    private animate(): void {
+        this.rafId = requestAnimationFrame(this.animate);
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+    }
+
+    private applyWireframe(): void {
+        this.root.traverse((child) => {
+            const material = (child as THREE.Mesh).material;
+            if (!material) return;
+            const materials = Array.isArray(material) ? material : [material];
+            for (const item of materials) {
+                if ('wireframe' in item) (item as THREE.MeshStandardMaterial).wireframe = this.wireframe;
+            }
+        });
+    }
+
+    private buildEdges(): void {
+        this.clearEdges();
+        const group = new THREE.Group();
+        this.root.updateMatrixWorld(true);
+        this.root.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!(mesh as unknown as { isMesh?: boolean }).isMesh || !mesh.geometry) return;
+            const geometry = mesh.geometry as THREE.BufferGeometry;
+            const position = geometry.getAttribute('position');
+            const triangleCount = geometry.index ? geometry.index.count / 3 : (position?.count ?? 0) / 3;
+            if (triangleCount > 400_000) return; // слишком тяжёлая сетка для рёбер
+            const edges = new THREE.EdgesGeometry(geometry, 30);
+            const lines = new THREE.LineSegments(edges, this.edgeMaterial);
+            lines.applyMatrix4(mesh.matrixWorld);
+            group.add(lines);
+            this.disposables.push(edges);
+        });
+        this.edgesGroup = group;
+        this.scene.add(group);
+        this.edgeMaterial.visible = true;
+    }
+
+    private clearEdges(): void {
+        if (!this.edgesGroup) return;
+        this.edgesGroup.traverse((child) => {
+            const lines = child as THREE.LineSegments;
+            lines.geometry?.dispose();
+        });
+        this.scene.remove(this.edgesGroup);
+        this.edgesGroup = null;
+    }
+
+    /* -------------------------------------------------------------- панели */
+    panels(): PanelSection[] {
+        const size = this.box.getSize(new THREE.Vector3());
+        const model: MetaItem[] = [
+            { label: 'Загрузчик', value: this.formatLabel || '—', mono: true },
+            { label: 'Объектов', value: formatNumber(this.stats.parts) },
+            { label: 'Треугольников', value: formatNumber(this.stats.triangles) },
+            { label: 'Вершин', value: formatNumber(this.stats.vertices) },
+            {
+                label: 'Габариты',
+                value: `${formatNumber(size.x, 1)} × ${formatNumber(size.y, 1)} × ${formatNumber(size.z, 1)}`,
+                mono: true,
+            },
+            { label: 'Наибольший размер', value: formatLength(Math.max(size.x, size.y, size.z)) },
+            { label: 'Обработка', value: `${Math.round(this.stats.loadMs)} мс` },
+        ];
+
+        const sections: PanelSection[] = [{ title: 'Модель', items: model }];
+
+        // список деталей показываем, только если имена действительно различаются
+        const counts = new Map<string, number>();
+        for (const name of this.partNames) counts.set(name, (counts.get(name) ?? 0) + 1);
+        if (counts.size > 1) {
+            const list = [...counts.entries()].slice(0, 24).map(([name, count]) => ({
+                label: name,
+                value: count > 1 ? `×${count}` : '',
+            }));
+            sections.push({
+                title: `Состав (${this.partNames.length} тел)`,
+                items: list,
+                note: counts.size > 24 ? 'Показаны первые 24 имени.' : undefined,
+            });
+        }
+        return sections;
+    }
+
+    /* -------------------------------------------------------------- кнопки */
+    toolbar(): ToolButton[] {
+        return [
+            { id: 'fit', label: 'Вписать', icon: 'fit', group: 'view', title: 'Вписать модель в окно (F)', onClick: () => this.fit() },
+            { id: 'iso', label: 'Изо', icon: 'iso', group: 'view', title: 'Изометрический вид', onClick: () => this.setView(new THREE.Vector3(1, 0.85, 1.15)) },
+            { id: 'front', label: 'Спереди', icon: 'front', group: 'view', title: 'Вид спереди', onClick: () => this.setView(new THREE.Vector3(0, 0, 1)) },
+            { id: 'top', label: 'Сверху', icon: 'top', group: 'view', title: 'Вид сверху', onClick: () => this.setView(new THREE.Vector3(0, 1, 0.0001)) },
+            { id: 'right', label: 'Сбоку', icon: 'right', group: 'view', title: 'Вид справа', onClick: () => this.setView(new THREE.Vector3(1, 0, 0)) },
+            {
+                id: 'wireframe', label: 'Сетка', icon: 'wireframe', group: 'display', active: this.wireframe,
+                title: 'Каркасный режим (W)',
+                onClick: () => {
+                    this.wireframe = !this.wireframe;
+                    this.applyWireframe();
+                },
+            },
+            {
+                id: 'edges', label: 'Рёбра', icon: 'edges', group: 'display', active: this.edgesEnabled,
+                title: 'Показывать рёбра (E)',
+                onClick: () => {
+                    this.edgesEnabled = !this.edgesEnabled;
+                    if (this.edgesEnabled) this.buildEdges();
+                    else this.clearEdges();
+                },
+            },
+            {
+                id: 'grid', label: 'Сетка пола', icon: 'grid', group: 'display', active: this.gridEnabled,
+                title: 'Показать/скрыть сетку (G)',
+                onClick: () => {
+                    this.gridEnabled = !this.gridEnabled;
+                    this.grid.visible = this.gridEnabled;
+                },
+            },
+            {
+                id: 'axes', label: 'Оси', icon: 'axes', group: 'display', active: this.axesEnabled,
+                title: 'Показать/скрыть оси координат',
+                onClick: () => {
+                    this.axesEnabled = !this.axesEnabled;
+                    this.axes.visible = this.axesEnabled;
+                },
+            },
+            {
+                id: 'shot', label: 'Снимок', icon: 'camera', group: 'export', title: 'Сохранить вид в PNG',
+                onClick: async () => {
+                    const blob = await this.screenshot();
+                    if (!blob) return;
+                    downloadBlob(blob, 'модель.png');
+                },
+            },
+        ];
+    }
+
+    statusText(): string {
+        const cloud = this.pointCloud ? 'облако точек · ' : '';
+        return `${cloud}треугольников: ${formatNumber(this.stats.triangles)} · объектов: ${formatNumber(this.stats.parts)}`;
+    }
+
+    async screenshot(): Promise<Blob | null> {
+        this.renderer.render(this.scene, this.camera);
+        return new Promise((resolve) => this.renderer.domElement.toBlob((blob) => resolve(blob), 'image/png'));
+    }
+
+    destroy(): void {
+        cancelAnimationFrame(this.rafId);
+        this.observer.disconnect();
+        this.controls.dispose();
+        this.clearEdges();
+        this.root.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            mesh.geometry?.dispose?.();
+        });
+        for (const item of this.disposables) item.dispose?.();
+        this.baseMaterial.dispose();
+        this.edgeMaterial.dispose();
+        this.grid.geometry.dispose();
+        (this.grid.material as THREE.Material).dispose();
+        this.axes.geometry.dispose();
+        (this.axes.material as THREE.Material).dispose();
+        this.renderer.dispose();
+        this.renderer.forceContextLoss?.();
+        this.renderer.domElement.remove();
+        this.scene.clear();
+    }
+}

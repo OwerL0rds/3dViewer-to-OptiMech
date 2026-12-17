@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <meta name="description"
+          content="Онлайн-просмотрщик чертежей DXF, DWG, PDF и 3D-моделей STL, STEP, OBJ, GLTF. Файлы не покидают ваш браузер."/>
+    <title>CAD Viewer — просмотр чертежей и 3D-моделей</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1620'/%3E%3Cpath d='M7 23V9h6l3 4 3-4h6v14h-5v-7l-3.5 4L13 16v7z' fill='%234da3ff'/%3E%3C/svg%3E"/>
+    <script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+<div class="app">
+    <header class="topbar">
+        <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+                <rect width="32" height="32" rx="8" fill="#152030"/>
+                <path d="M7 23V9h6l3 4 3-4h6v14h-5v-7l-3.5 4L13 16v7z" fill="#4da3ff"/>
+            </svg>
+            <div class="brand-text">
+                <h1>CAD Viewer</h1>
+                <p>чертежи · DWG/DXF/PDF · 3D-модели</p>
+            </div>
+        </div>
+
+        <div class="topbar-actions">
+            <button class="btn btn-primary" id="btn-open" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                Открыть файлы
+            </button>
+            <button class="btn" id="btn-samples" type="button">Примеры</button>
+            <button class="btn" id="btn-url" type="button">По ссылке</button>
+            <button class="btn btn-ghost" id="btn-formats" type="button">Форматы</button>
+            <button class="btn btn-ghost" id="btn-inspector" type="button">Свойства</button>
+            <span class="badge-local" title="Файлы обрабатываются на вашем компьютере и никуда не отправляются">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11V8a6 6 0 1112 0v3M5 11h14v9H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                локально
+            </span>
+        </div>
+        <input id="file-input" type="file" multiple hidden/>
+    </header>
+
+    <main class="workspace">
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-head">
+                <span>Файлы</span>
+                <span class="counter" id="file-count">0</span>
+            </div>
+            <ul class="file-list" id="file-list"></ul>
+            <button class="sidebar-drop" id="sidebar-drop" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Перетащите файлы или нажмите</span>
+            </button>
+        </aside>
+
+        <section class="stage">
+            <div class="toolbar" id="toolbar" hidden></div>
+            <div class="viewport" id="viewport">
+                <div class="empty-state" id="empty-state">
+                    <div class="empty-card">
+                        <svg class="empty-icon" viewBox="0 0 96 96" aria-hidden="true">
+                            <rect x="8" y="16" width="80" height="64" rx="6" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".5"/>
+                            <path d="M8 64l20-22 14 15 10-11 22 24" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".8"/>
+                            <circle cx="66" cy="34" r="6" fill="currentColor" opacity=".7"/>
+                        </svg>
+                        <h2>Перетащите чертёж или модель в окно</h2>
+                        <p>DXF, DWG, PDF, STL, STEP, OBJ, GLTF, PLY, FBX, 3MF и другие форматы.
+                            Всё обрабатывается локально в браузере — файлы никуда не загружаются.</p>
+                        <div class="empty-actions">
+                            <button class="btn btn-primary" id="btn-open-empty" type="button">Выбрать файлы</button>
+                            <button class="btn" id="btn-samples-empty" type="button">Открыть пример</button>
+                        </div>
+                        <div class="chip-row" id="format-chips"></div>
+                    </div>
+                </div>
+                <div class="overlay" id="overlay" hidden>
+                    <div class="overlay-box">
+                        <div class="spinner" id="spinner"></div>
+                        <div class="overlay-title" id="overlay-title">Загрузка</div>
+                        <div class="overlay-sub" id="overlay-sub"></div>
+                        <div class="progress" id="progress" hidden><div class="progress-bar" id="progress-bar"></div></div>
+                    </div>
+                </div>
+            </div>
+            <div class="statusbar" id="statusbar"></div>
+        </section>
+
+        <aside class="inspector" id="inspector">
+            <div class="inspector-head">
+                <span>Свойства</span>
+                <button class="icon-btn" id="btn-inspector-close" type="button" title="Скрыть панель">×</button>
+            </div>
+            <div class="inspector-body" id="inspector-body"></div>
+        </aside>
+    </main>
+</div>
+
+<dialog class="modal" id="modal">
+    <div class="modal-head">
+        <h2 id="modal-title">Заголовок</h2>
+        <button class="icon-btn" id="modal-close" type="button" title="Закрыть">×</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+</dialog>
+
+<div class="drop-hint" id="drop-hint" hidden>
+    <div class="drop-hint-inner">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Отпустите файлы, чтобы открыть</span>
+    </div>
+</div>
+</body>
+</html>
