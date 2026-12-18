@@ -160,3 +160,70 @@ export function loadOcct(onStatus?: (text: string) => void): Promise<OcctModule>
     }
     return occtPromise;
 }
+
+/* ------------------------------------------------------------------ */
+/*  rhino3dm (Rhinoceros 3DM)                                         */
+/* ------------------------------------------------------------------ */
+
+export interface RhinoModule {
+    File3dm: { fromByteArray(bytes: Uint8Array): RhinoDoc | null };
+    MeshType: { Default: number; Render: number; Analysis: number; Preview: number; Any: number };
+}
+
+export interface RhinoDoc {
+    objects: { count: number; [Symbol.iterator](): Iterator<{ geometry: RhinoGeometry }> };
+    delete?(): void;
+}
+
+export interface RhinoMesh {
+    vertices: { toFloatArray(): number[] };
+    faces: { toIntArray(asTriangles: boolean): number[] };
+    delete?(): void;
+}
+
+export interface RhinoGeometry {
+    vertices?: unknown;
+    faces?: unknown;
+    getMesh?(meshType: number): RhinoMesh | null;
+}
+
+let rhinoPromise: Promise<RhinoModule> | null = null;
+
+export function loadRhino(onStatus?: (text: string) => void): Promise<RhinoModule> {
+    if (!rhinoPromise) {
+        onStatus?.('Загрузка модуля rhino3dm (≈4 МБ)…');
+        rhinoPromise = (async () => {
+            const mod = (await import('rhino3dm')) as unknown as {
+                default: (options?: Record<string, unknown>) => Promise<RhinoModule>;
+            };
+            return mod.default({ locateFile: (file: string) => asset(`rhino3dm/${file}`) });
+        })().catch((error: unknown) => {
+            rhinoPromise = null;
+            throw error;
+        });
+    }
+    return rhinoPromise;
+}
+
+/* ------------------------------------------------------------------ */
+/*  web-ifc (IFC / BIM)                                               */
+/* ------------------------------------------------------------------ */
+
+let ifcPromise: Promise<import('web-ifc').IfcAPI> | null = null;
+
+export function loadWebIfc(onStatus?: (text: string) => void): Promise<import('web-ifc').IfcAPI> {
+    if (!ifcPromise) {
+        onStatus?.('Загрузка модуля web-ifc (≈2 МБ)…');
+        ifcPromise = (async () => {
+            const WebIFC = await import('web-ifc');
+            const api = new WebIFC.IfcAPI();
+            // Однопоточная сборка: не требует cross-origin isolation (на GitHub Pages его нет)
+            await api.Init((file: string) => asset(`web-ifc/${file}`), true);
+            return api;
+        })().catch((error: unknown) => {
+            ifcPromise = null;
+            throw error;
+        });
+    }
+    return ifcPromise;
+}

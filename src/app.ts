@@ -6,6 +6,10 @@ import './styles.css';
 import { FILE_ACCEPT, FORMATS, formatOf, extOf, sniffFormat, type FormatSpec } from './formats';
 import { formatBytes, formatNumber, readHead } from './lib/utils';
 import { dwgToDxf } from './lib/wasm';
+import { hpglToDxf } from './converters/hpgl';
+import { dxbToDxf } from './converters/dxb';
+import { tiffToPng } from './converters/tiff';
+import { dwfxToSvg } from './converters/dwfx';
 import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
@@ -321,6 +325,7 @@ export class App {
                 this.viewer?.fit();
             });
             viewer.onUpdate?.(() => {
+                this.renderToolbar();
                 this.renderInspector();
                 this.renderStatus();
             });
@@ -375,6 +380,42 @@ export class App {
                     onStatus,
                     extraMeta,
                 });
+            }
+            case 'hpgl': {
+                const text = await entry.file.text();
+                const result = hpglToDxf(text);
+                const url = this.objectUrl(new Blob([result.dxf], { type: 'text/plain;charset=utf-8' }));
+                return Dxf2DViewer.open(host, {
+                    url,
+                    onStatus,
+                    extraMeta: [
+                        { label: 'Конвертация', value: 'HPGL → DXF' },
+                        { label: 'Полилинии', value: String(result.polylines), mono: true },
+                        { label: 'Тексты', value: String(result.texts), mono: true },
+                    ],
+                });
+            }
+            case 'dxb': {
+                const result = dxbToDxf(await entry.file.arrayBuffer());
+                const url = this.objectUrl(new Blob([result.dxf], { type: 'text/plain;charset=utf-8' }));
+                return Dxf2DViewer.open(host, {
+                    url,
+                    onStatus,
+                    extraMeta: [
+                        { label: 'Конвертация', value: 'DXB → DXF' },
+                        { label: 'Объектов', value: String(result.entities), mono: true },
+                    ],
+                });
+            }
+            case 'tiff': {
+                onStatus('Декодирование TIFF…');
+                const result = await tiffToPng(await entry.file.arrayBuffer());
+                return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
+            }
+            case 'dwfx': {
+                onStatus('Разбор DWFx…');
+                const result = dwfxToSvg(await entry.file.arrayBuffer());
+                return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
             }
             case 'model':
             case 'step': {

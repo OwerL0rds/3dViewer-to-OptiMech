@@ -3,7 +3,8 @@
  * Один источник истины для UI, фильтров файлового диалога и таблицы «Форматы».
  */
 
-export type ViewerKind = 'dxf' | 'dwg' | 'model' | 'step' | 'pdf' | 'image' | 'unsupported';
+export type ViewerKind =
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -35,8 +36,9 @@ export const FORMATS: FormatSpec[] = [
         hint: 'DWF/DWFx — закрытый контейнер Autodesk. Откройте файл в Design Review / AutoCAD и сохраните как PDF или DXF.',
     },
     {
-        ext: 'dwfx', label: 'Autodesk DWFx', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'Сохраните из AutoCAD как PDF либо DXF.',
+        ext: 'dwfx', label: 'Autodesk DWFx', kind: 'dwfx', category: 'Чертежи',
+        engine: 'XPS → SVG (fflate)', status: 'warn',
+        hint: 'Векторные страницы DWFx (XPS) открываются в браузере. Встроенные шрифты и растровые заливки могут отображаться неточно. Формат DWF (W2D/W3D) не поддерживается: сохраните из AutoCAD/Design Review как DWFx, PDF или DXF.',
     },
     {
         ext: 'dft', label: 'Solid Edge Draft', kind: 'unsupported', category: 'Чертежи', status: 'no',
@@ -47,16 +49,19 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Экспортируйте из MicroStation в DXF (Файл → Экспорт → CAD) или в PDF.',
     },
     {
-        ext: 'plt', label: 'HPGL / PLT', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'PLT — плоттерный язык. Пересохраните чертёж в DXF/PDF из CAD-программы.',
+        ext: 'plt', label: 'HPGL / PLT', kind: 'hpgl', category: 'Чертежи',
+        engine: 'HPGL → DXF', status: 'warn',
+        hint: 'Векторные линии, полилинии и текст переводятся в DXF. Растровые заливки (FT/RF/PE) и часть команд HPGL/2 не поддерживаются.',
     },
     {
-        ext: 'hpgl', label: 'HPGL', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'Пересохраните чертёж в DXF/PDF.',
+        ext: 'hpgl', label: 'HPGL', kind: 'hpgl', category: 'Чертежи',
+        engine: 'HPGL → DXF', status: 'warn',
+        hint: 'Векторные линии, полилинии и текст переводятся в DXF. Растровые заливки (FT/RF/PE) и часть команд HPGL/2 не поддерживаются.',
     },
     {
-        ext: 'dxb', label: 'AutoCAD DXB', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'Бинарный обменный формат AutoCAD: сохраните исходник в DXF.',
+        ext: 'dxb', label: 'AutoCAD DXB', kind: 'dxb', category: 'Чертежи',
+        engine: 'DXB → DXF', status: 'warn',
+        hint: 'Переводится в DXF: линии, полилинии, окружности, дуги, точки, текст, трассы и блоки. Остальные объекты могут отсутствовать. Лучше сохранить исходник в DXF.',
     },
     {
         ext: 'slddrw', label: 'SolidWorks Drawing', kind: 'unsupported', category: 'Чертежи', status: 'no',
@@ -81,8 +86,9 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'igs', label: 'IGES', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
     { ext: 'brep', label: 'OpenCascade BREP', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
     {
-        ext: '3dm', label: 'Rhinoceros 3DM', kind: 'unsupported', category: '3D-модели', status: 'no',
-        hint: 'Экспортируйте из Rhino в STEP или OBJ.',
+        ext: '3dm', label: 'Rhinoceros 3DM', kind: 'model', category: '3D-модели',
+        engine: 'rhino3dm (WebAssembly)', status: 'warn',
+        hint: 'Открываются меши и поверхности, у которых в файле сохранена триангуляция. NURBS без мешей не отобразятся: экспортируйте из Rhino в STEP или OBJ.',
     },
     {
         ext: 'sldprt', label: 'SolidWorks Part', kind: 'unsupported', category: '3D-модели', status: 'no',
@@ -100,11 +106,12 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'asm', label: 'Creo Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
     { ext: 'skp', label: 'SketchUp', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ/DAE.' },
     {
-        ext: 'ifc', label: 'IFC (BIM)', kind: 'unsupported', category: '3D-модели', status: 'no',
-        hint: 'IFC пока не подключён. Экспорт в glTF или используйте отдельный IFC-вьюер (web-ifc).',
+        ext: 'ifc', label: 'IFC (BIM)', kind: 'model', category: '3D-модели',
+        engine: 'web-ifc (WebAssembly)', status: 'warn',
+        hint: 'Показывается геометрия элементов. Свойства и дерево IFC-объектов пока не отображаются.',
     },
-    { ext: '3ds', label: '3D Studio', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в OBJ/glTF.' },
-    { ext: 'wrl', label: 'VRML', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ.' },
+    { ext: '3ds', label: '3D Studio', kind: 'model', category: '3D-модели', engine: 'three.js TDSLoader', status: 'ok' },
+    { ext: 'wrl', label: 'VRML 2.0', kind: 'model', category: '3D-модели', engine: 'three.js VRMLLoader', status: 'ok', hint: 'Поддерживается VRML 2.0 / VRML97 (текстовый). Старый VRML 1.0 может открыться частично.' },
 
     // ------------------------------------------------- документы и растры
     { ext: 'pdf', label: 'PDF', kind: 'pdf', category: 'Документы', engine: 'pdf.js', status: 'ok' },
@@ -117,12 +124,14 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'bmp', label: 'BMP', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
     { ext: 'avif', label: 'AVIF', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
     {
-        ext: 'tif', label: 'TIFF', kind: 'unsupported', category: 'Документы', status: 'no',
-        hint: 'TIFF браузеры не показывают. Сохраните скан в PNG/JPEG или PDF.',
+        ext: 'tif', label: 'TIFF', kind: 'tiff', category: 'Документы',
+        engine: 'UTIF (JS) → PNG', status: 'warn',
+        hint: 'Открывается первая страница. Редкие варианты сжатия и многостраничные файлы могут не открыться полностью.',
     },
     {
-        ext: 'tiff', label: 'TIFF', kind: 'unsupported', category: 'Документы', status: 'no',
-        hint: 'Сохраните скан в PNG/JPEG или PDF.',
+        ext: 'tiff', label: 'TIFF', kind: 'tiff', category: 'Документы',
+        engine: 'UTIF (JS) → PNG', status: 'warn',
+        hint: 'Открывается первая страница. Редкие варианты сжатия и многостраничные файлы могут не открыться полностью.',
     },
 ];
 

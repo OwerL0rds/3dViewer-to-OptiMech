@@ -18,6 +18,8 @@ const PATHS: Record<IconName, string> = {
     contrast: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/>',
     points: '<circle cx="6" cy="8" r="1.6" fill="currentColor"/><circle cx="12" cy="6" r="1.6" fill="currentColor"/><circle cx="17" cy="10" r="1.6" fill="currentColor"/><circle cx="9" cy="14" r="1.6" fill="currentColor"/><circle cx="15" cy="17" r="1.6" fill="currentColor"/>',
     flat: '<path d="M4 16l8 4 8-4-8-4-8 4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 11l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".6"/>',
+    ruler: '<path d=\"M3 17L17 3l4 4L7 21z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><path d=\"M7 13l2 2M10 10l2 2M13 7l2 2M16 4l2 2\" stroke=\"currentColor\" stroke-width=\"1.4\"/>',
+    snap: '<path d=\"M12 3v4M12 17v4M3 12h4M17 12h4\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\"/><rect x=\"8.5\" y=\"8.5\" width=\"7\" height=\"7\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"/>',
 };
 
 export function icon(name: IconName | undefined): string {

@@ -31,6 +31,10 @@ const copies = [
         to: 'occt/license.occt-import-js.txt',
         optional: true,
     },
+    // rhino3dm: чтение 3DM (Rhino) и триангуляция поверхностей
+    { from: 'node_modules/rhino3dm/rhino3dm.wasm', to: 'rhino3dm/rhino3dm.wasm' },
+    // web-ifc: IFC (BIM) → сетка, однопоточная сборка
+    { from: 'node_modules/web-ifc/web-ifc.wasm', to: 'web-ifc/web-ifc.wasm' },
     // Шрифт для текста на чертежах (нужна кириллица). Лежит в репозитории (assets/fonts),
     // чтобы сборка работала и на CI, где системных шрифтов DejaVu может не быть.
     { from: 'assets/fonts/DejaVuSans.ttf', to: 'fonts/DejaVuSans.ttf' },

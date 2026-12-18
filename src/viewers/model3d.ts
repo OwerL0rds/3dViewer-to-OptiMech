@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { loadOcct } from '../lib/wasm';
+import { loadOcct, loadRhino, loadWebIfc, type RhinoMesh } from '../lib/wasm';
 import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
 import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
 
@@ -155,6 +155,18 @@ export class Model3DViewer implements ViewerHandle {
             case 'dae':
                 object = await this.parseCollada(data);
                 break;
+            case '3ds':
+                object = await this.parse3ds(data);
+                break;
+            case 'wrl':
+                object = await this.parseVrml(data);
+                break;
+            case '3dm':
+                object = await this.parse3dm(data, onStatus);
+                break;
+            case 'ifc':
+                object = await this.parseIfc(data, onStatus);
+                break;
             case 'step':
             case 'stp':
             case 'iges':
@@ -257,6 +269,121 @@ export class Model3DViewer implements ViewerHandle {
         const result = new ColladaLoader().parse(text, '');
         if (!result?.scene) throw new Error('Collada: сцена не найдена');
         return result.scene;
+    }
+
+    private async parse3ds(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { TDSLoader } = await import('three/addons/loaders/TDSLoader.js');
+        return new TDSLoader().parse(data, '');
+    }
+
+    private async parseVrml(data: ArrayBuffer): Promise<THREE.Object3D> {
+        const { VRMLLoader } = await import('three/addons/loaders/VRMLLoader.js');
+        const text = new TextDecoder('utf-8').decode(data);
+        return new VRMLLoader().parse(text, '');
+    }
+
+    /** Rhinoceros 3DM: берём сохранённые в файле меши поверхностей и мешей. */
+    private async parse3dm(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
+        const rhino = await loadRhino(onStatus);
+        onStatus('Разбор 3DM…');
+        const doc = rhino.File3dm.fromByteArray(new Uint8Array(data));
+        if (!doc) throw new Error('rhino3dm не смог прочитать файл 3DM');
+        const group = new THREE.Group();
+        let skipped = 0;
+        for (const object of doc.objects) {
+            const geometry = object.geometry;
+            let mesh: RhinoMesh | null = null;
+            if (geometry?.vertices && geometry?.faces) {
+                mesh = geometry as unknown as RhinoMesh;
+            } else if (typeof geometry?.getMesh === 'function') {
+                mesh = geometry.getMesh(rhino.MeshType.Render) ?? geometry.getMesh(rhino.MeshType.Default);
+            }
+            const positions = mesh ? mesh.vertices.toFloatArray() : [];
+            const indices = mesh ? mesh.faces.toIntArray(true) : [];
+            if (!mesh || positions.length < 9 || indices.length < 3) {
+                skipped++;
+                continue;
+            }
+            const buffer = new THREE.BufferGeometry();
+            buffer.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            buffer.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+            buffer.computeVertexNormals();
+            const material = this.baseMaterial.clone();
+            this.disposables.push(buffer, material);
+            const part = new THREE.Mesh(buffer, material);
+            part.name = `Объект ${group.children.length + 1}`;
+            group.add(part);
+        }
+        doc.delete?.();
+        if (!group.children.length) {
+            throw new Error(
+                'В 3DM нет готовых мешей. Поверхности без сохранённой триангуляции не отображаются: пересохраните модель в Rhino с мешами или экспортируйте в STL/OBJ.',
+            );
+        }
+        // Rhino: ось Z вверх → three.js: ось Y вверх
+        group.rotateX(-Math.PI / 2);
+        this.partNames.push(...group.children.map((child) => child.name));
+        if (skipped) onStatus(`Пропущено объектов без мешей: ${skipped}`);
+        return group;
+    }
+
+    /** IFC (BIM): геометрия элементов через web-ifc, однопоточный режим. */
+    private async parseIfc(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
+        const api = await loadWebIfc(onStatus);
+        onStatus('Разбор IFC…');
+        const modelId = api.OpenModel(new Uint8Array(data), { COORDINATE_TO_ORIGIN: true });
+        const group = new THREE.Group();
+        try {
+            api.StreamAllMeshes(modelId, (flat) => {
+                for (let g = 0; g < flat.geometries.size(); g++) {
+                    const placed = flat.geometries.get(g);
+                    const geom = api.GetGeometry(modelId, placed.geometryExpressID);
+                    const vertexCount = geom.GetVertexDataSize();
+                    const indexCount = geom.GetIndexDataSize();
+                    if (vertexCount < 6 || indexCount < 3) {
+                        geom.delete();
+                        continue;
+                    }
+                    // web-ifc отдаёт вершины чередованием: x, y, z, nx, ny, nz
+                    const raw = api.GetVertexArray(geom.GetVertexData(), vertexCount);
+                    const idx = new Uint32Array(api.GetIndexArray(geom.GetIndexData(), indexCount));
+                    const count = raw.length / 6;
+                    const positions = new Float32Array(count * 3);
+                    const normals = new Float32Array(count * 3);
+                    for (let v = 0; v < count; v++) {
+                        positions.set(raw.subarray(v * 6, v * 6 + 3), v * 3);
+                        normals.set(raw.subarray(v * 6 + 3, v * 6 + 6), v * 3);
+                    }
+                    geom.delete();
+                    const buffer = new THREE.BufferGeometry();
+                    buffer.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    buffer.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+                    buffer.setIndex(new THREE.BufferAttribute(idx, 1));
+                    const material = this.baseMaterial.clone();
+                    const c = placed.color;
+                    if (c) {
+                        material.color = new THREE.Color(c.x, c.y, c.z);
+                        if (c.w < 1) {
+                            material.transparent = true;
+                            material.opacity = c.w;
+                        }
+                    }
+                    this.disposables.push(buffer, material);
+                    const part = new THREE.Mesh(buffer, material);
+                    part.matrixAutoUpdate = false;
+                    part.matrix.fromArray(placed.flatTransformation);
+                    part.name = `Элемент ${group.children.length + 1}`;
+                    group.add(part);
+                }
+            });
+        } finally {
+            api.CloseModel(modelId);
+        }
+        if (!group.children.length) throw new Error('В IFC-файле не найдено геометрии для отображения');
+        // IFC: ось Z вверх → three.js: ось Y вверх
+        group.rotateX(-Math.PI / 2);
+        this.partNames.push(...group.children.map((child) => child.name));
+        return group;
     }
 
     private async parseCad(data: ArrayBuffer, ext: string, onStatus: (text: string) => void): Promise<THREE.Object3D> {

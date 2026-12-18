@@ -16,7 +16,9 @@ export type IconName =
     | 'reset'
     | 'contrast'
     | 'points'
-    | 'flat';
+    | 'flat'
+    | 'ruler'
+    | 'snap';
 
 export interface ToolButton {
     id: string;

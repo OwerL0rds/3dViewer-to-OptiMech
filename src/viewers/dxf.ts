@@ -8,6 +8,8 @@ import { DXF_FONTS } from '../lib/wasm';
 import { INSUNITS } from '../formats';
 import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
 import type { LayerItem, MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
+import { SnapIndex } from './snap';
+import { Ruler2D } from './ruler2d';
 
 export interface DxfOpenOptions {
     url: string;
@@ -26,6 +28,11 @@ export class Dxf2DViewer implements ViewerHandle {
     private loadMs = 0;
     private disposed = false;
     private coordCallback: ((coords: { x: number; y: number } | null) => void) | null = null;
+    private ruler: Ruler2D | null = null;
+    private snapIndex: SnapIndex | null = null;
+    private snapIndexVersion = -1;
+    private layerVersion = 0;
+    private updateCallback: (() => void) | null = null;
 
     private constructor(container: HTMLElement, extraMeta: MetaItem[]) {
         this.container = container;
@@ -96,6 +103,7 @@ export class Dxf2DViewer implements ViewerHandle {
         }
 
         onStatus('Отрисовка…');
+        this.ruler = new Ruler2D(this.host(), () => this.rulerChanged());
         requestAnimationFrame(() => {
             this.resize();
             this.fit();
@@ -119,6 +127,53 @@ export class Dxf2DViewer implements ViewerHandle {
     setLayerVisible(name: string, visible: boolean): void {
         this.viewer.ShowLayer(name, visible);
         this.layersVisible.set(name, visible);
+        this.layerVersion++;
+    }
+
+    onUpdate(callback: () => void): void {
+        this.updateCallback = callback;
+    }
+
+    /* ------------------------------------------------------------ линейка */
+    private host() {
+        return {
+            container: this.container,
+            toWorld: (x: number, y: number) => {
+                const s = this.viewer.CanvasToSceneCoord(x, y);
+                const o = this.viewer.GetOrigin();
+                return { x: s.x + o.x, y: s.y + o.y };
+            },
+            toPx: (x: number, y: number) => {
+                const o = this.viewer.GetOrigin();
+                return this.viewer.SceneToCanvasCoord(x - o.x, y - o.y);
+            },
+            pxPerUnit: () => {
+                const a = this.viewer.SceneToCanvasCoord(0, 0);
+                const b = this.viewer.SceneToCanvasCoord(1, 0);
+                return Math.hypot(b.x - a.x, b.y - a.y);
+            },
+            index: () => this.buildIndex(),
+            unitShort: () => {
+                const u = this.unitsFactor().short;
+                return u === '—' ? '' : u;
+            },
+            viewSignature: () => {
+                const cam = this.viewer.GetCamera();
+                return [cam.left, cam.right, cam.top, cam.bottom, cam.position.x, cam.position.y, this.layerVersion, this.container.clientWidth, this.container.clientHeight].join(',');
+            },
+        };
+    }
+
+    private buildIndex(): SnapIndex {
+        if (!this.snapIndex || this.snapIndexVersion !== this.layerVersion) {
+            this.snapIndex = SnapIndex.build(this.dxf, (name) => this.layersVisible.get(name) ?? true);
+            this.snapIndexVersion = this.layerVersion;
+        }
+        return this.snapIndex;
+    }
+
+    private rulerChanged(): void {
+        this.updateCallback?.();
     }
 
     /* ---------------------------------------------------------- свойства */
@@ -194,6 +249,23 @@ export class Dxf2DViewer implements ViewerHandle {
                 },
             },
             {
+                id: 'ruler', label: 'Линейка', icon: 'ruler', group: 'measure',
+                active: this.ruler?.active ?? false,
+                title: 'Линейка (M): клики ставят точки, показываются длина, ΔX, ΔY и угол',
+                onClick: () => this.ruler?.toggleActive(),
+            },
+            {
+                id: 'snap', label: 'Привязки', icon: 'snap', group: 'measure',
+                active: this.ruler?.panelOpen ?? false,
+                title: 'Настройки привязок: конечная точка, середина, центр, пересечение и др. (F3 — вкл/выкл)',
+                onClick: () => this.ruler?.togglePanel(),
+            },
+            {
+                id: 'ruler-clear', label: 'Очистить', icon: 'reset', group: 'measure',
+                title: 'Удалить все измерения линейкой',
+                onClick: () => this.ruler?.clear(),
+            },
+            {
                 id: 'shot', label: 'Снимок', icon: 'camera', group: 'export', title: 'Сохранить текущий вид в PNG',
                 onClick: async () => {
                     const blob = await this.screenshot();
@@ -224,20 +296,33 @@ export class Dxf2DViewer implements ViewerHandle {
 
     statusText(): string {
         const units = this.unitsFactor();
-        return `единицы: ${units.short === '—' ? 'не заданы' : units.short}`;
+        const base = `единицы: ${units.short === '—' ? 'не заданы' : units.short}`;
+        const rule = this.ruler?.statusText() ?? '';
+        return rule ? `${base} · ${rule}` : base;
     }
 
     async screenshot(): Promise<Blob | null> {
         const canvas = this.viewer.GetCanvas();
         if (!canvas) return null;
         this.viewer.Render();
-        return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
+        // снимок включает измерения линейкой (они рисуются поверх WebGL-канваса)
+        const out = document.createElement('canvas');
+        out.width = canvas.width;
+        out.height = canvas.height;
+        const ctx = out.getContext('2d');
+        if (!ctx) return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
+        ctx.drawImage(canvas, 0, 0);
+        const overlay = this.ruler?.overlayCanvas();
+        if (overlay && overlay.width) ctx.drawImage(overlay, 0, 0, out.width, out.height);
+        return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/png'));
     }
 
     destroy(): void {
         if (this.disposed) return;
         this.disposed = true;
         this.coordCallback = null;
+        this.ruler?.destroy();
+        this.ruler = null;
         this.container.classList.remove('light');
         // Ссылку на рендерер берём до Destroy(); затем принудительно освобождаем
         // WebGL-контекст, иначе при частом переключении файлов браузер упирается

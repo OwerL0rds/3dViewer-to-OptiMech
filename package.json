@@ -15,9 +15,13 @@
   "dependencies": {
     "@mlightcad/libredwg-web": "0.9.12",
     "dxf-viewer": "1.0.51",
+    "fflate": "0.8.4",
     "occt-import-js": "0.0.23",
     "pdfjs-dist": "5.6.205",
-    "three": "0.186.1"
+    "rhino3dm": "9.2.0",
+    "three": "0.186.1",
+    "utif": "3.1.0",
+    "web-ifc": "0.0.81"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
