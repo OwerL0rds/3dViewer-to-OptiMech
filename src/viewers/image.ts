@@ -29,6 +29,15 @@ export class ImageViewer implements ViewerHandle {
         this.stage = document.createElement('div');
         this.stage.className = 'image-stage';
 
+        if (this.note) {
+            const banner = document.createElement('div');
+            banner.className = 'image-note-banner';
+            banner.style.cssText =
+                'position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);backdrop-filter:blur(8px);border:1px solid #334155;color:#e2e8f0;padding:8px 16px;border-radius:8px;font-size:13px;display:flex;align-items:center;gap:10px;z-index:10;box-shadow:0 4px 16px rgba(0,0,0,0.4);max-width:92%;text-align:center;pointer-events:auto;';
+            banner.textContent = this.note;
+            this.stage.appendChild(banner);
+        }
+
         this.img = document.createElement('img');
         this.img.src = url;
         this.img.alt = name;

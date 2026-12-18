@@ -435,7 +435,12 @@ export class App {
                 if (!previewUrl) {
                     throw new OpenError(
                         `В файле .${entry.ext} нет встроенного превью`,
-                        entry.spec.hint ?? 'Сохраните файл в STEP, DXF или PDF.',
+                        entry.ext === 'ipt' || entry.ext === 'iam'
+                            ? `Формат .${entry.ext} — закрытый CAD-формат Autodesk Inventor.\n\n` +
+                              `Чтобы открыть деталь в 3D легко и без регистрации:\n` +
+                              `1. В Autodesk Inventor: «Файл» → «Экспорт» → «CAD» → выберите STEP (.step) или STL (.stl);\n` +
+                              `2. Перетащите полученный .step файл сюда — он откроется мгновенно в 3D без регистрации.`
+                            : (entry.spec.hint ?? 'Сохраните файл в STEP, DXF или PDF.'),
                     );
                 }
                 return new ImageViewer(
@@ -443,7 +448,9 @@ export class App {
                     previewUrl,
                     entry.name,
                     previewSize,
-                    'только превью, геометрия не читается',
+                    entry.ext === 'ipt' || entry.ext === 'iam'
+                        ? 'Встроенное превью детали (без регистрации). Для 3D: в Inventor Файл → Экспорт → STEP'
+                        : 'только превью, геометрия не читается',
                 );
             }
             case 'cloud': {
