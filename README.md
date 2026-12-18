@@ -4,6 +4,13 @@
 и без загрузки файлов на сервер**: DXF, DWG, PDF, STL, STEP, IGES, OBJ, glTF/GLB, PLY, FBX,
 3MF, Collada, изображения.
 
+> **Раскладка веток в этом репозитории**
+> `main` — готовая сборка сайта (её отдаёт GitHub Pages, папок внутри нет специально:
+> так файлы не ломаются при загрузке через веб-интерфейс).
+> `source` — исходный код проекта: `src/`, `tools/`, `package.json`, workflow и этот README.
+> Правки делаются в `source`, затем собираются (`npm run build:flat`) и переносятся в `main`.
+> Хотите авто-деплой из исходников — переключите Pages на «GitHub Actions» и работайте в `source`.
+
 Всё разбирается и рисуется на устройстве пользователя: DWG конвертируется в DXF модулем
 LibreDWG (WebAssembly), STEP/IGES — через OpenCascade (WebAssembly), 2D-чертежи рисуются
 в WebGL (three.js), PDF — на pdf.js.
