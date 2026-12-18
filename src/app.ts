@@ -12,8 +12,6 @@ import { tiffToPng } from './converters/tiff';
 import { dwfxToSvg } from './converters/dwfx';
 import { extractOleThumbnail } from './converters/oleThumb';
 import { extractEmbeddedImages, pickLargestDecodable } from './converters/preview';
-import { ApsError, clearApsCredentials, convertInventorToStep, loadApsCredentials } from './lib/aps';
-import { askApsCredentials } from './ui/apsDialog';
 import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
@@ -260,7 +258,9 @@ export class App {
             const text = el('div', 'file-text');
             text.appendChild(el('div', 'file-name', entry.name));
             const meta = el('div', 'file-meta');
-            const statusLabel = entry.spec.status === 'ok' ? '' : entry.spec.status === 'warn' ? ' · конвертация' : ' · не поддерживается';
+            const statusLabel = entry.spec.kind === 'cloud'
+                ? ' · сервер нужен'
+                : entry.spec.status === 'ok' ? '' : entry.spec.status === 'warn' ? ' · конвертация' : ' · не поддерживается';
             meta.textContent = `${formatBytes(entry.size)}${statusLabel}`;
             text.appendChild(meta);
 
@@ -447,33 +447,10 @@ export class App {
                 );
             }
             case 'cloud': {
-                // Файл уходит на сервер Autodesk только после подтверждения и с ключами пользователя
-                let creds = loadApsCredentials();
-                if (!creds) {
-                    creds = await askApsCredentials();
-                    if (!creds) {
-                        throw new OpenError(
-                            '3D-вид не открыт',
-                            'Без подтверждения и ключей APS деталь не отправляется. Чтобы открыть её, нажмите «Открыть» и подтвердите отправку.',
-                        );
-                    }
-                }
-                try {
-                    const result = await convertInventorToStep(entry.file, creds, onStatus);
-                    if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
-                    return await Model3DViewer.create(host, {
-                        data: result.data,
-                        ext: 'step',
-                        fileName: entry.name.replace(/\.[^.]+$/, '.step'),
-                        onStatus,
-                    });
-                } catch (error) {
-                    if (error instanceof ApsError) {
-                        if (/Client ID|Client Secret/.test(error.message)) clearApsCredentials();
-                        throw new OpenError('Облачная конвертация не выполнена', error.message);
-                    }
-                    throw error;
-                }
+                throw new OpenError(
+                    '3D-открытие IPT/IAM пока не подключено',
+                    'Регистрироваться вам не нужно. Чтобы посетители открывали IPT/IAM в 3D без ключей, владелец сайта должен один раз подключить защищённый серверный обработчик Autodesk. Сейчас сайт — статическая страница GitHub Pages; файл не отправлен. Пока можно открыть STEP, STL или OBJ.',
+                );
             }
             case 'dwfx': {
                 onStatus('Разбор DWFx…');
@@ -786,7 +763,7 @@ export class App {
                 row.appendChild(status);
                 if (specs[0].hint) row.title = specs[0].hint;
                 tbody.appendChild(row);
-                if (specs[0].status === 'no' && specs[0].hint) {
+                if ((specs[0].status === 'no' || specs[0].kind === 'cloud') && specs[0].hint) {
                     const hintRow = el('tr');
                     const cell = el('td', 'note', specs[0].hint);
                     cell.colSpan = 4;

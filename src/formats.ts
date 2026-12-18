@@ -104,13 +104,13 @@ export const FORMATS: FormatSpec[] = [
     },
     {
         ext: 'ipt', label: 'Inventor Part', kind: 'cloud', category: '3D-модели',
-        engine: 'Autodesk APS → STEP → OpenCascade', status: 'warn',
-        hint: '3D-вид через облачную конвертацию Autodesk (APS). Файл отправляется на сервер Autodesk только после вашего подтверждения. Нужны бесплатные ключи APS (один раз).',
+        engine: 'APS через сервер владельца сайта — пока не подключён', status: 'warn',
+        hint: 'Посетителю регистрироваться не нужно. Для открытия IPT/IAM в 3D владелец сайта должен один раз подключить защищённый обработчик Autodesk APS. На текущей статической версии GitHub Pages это пока не настроено. Используйте STEP, STL или OBJ.',
     },
     {
         ext: 'iam', label: 'Inventor Assembly', kind: 'cloud', category: '3D-модели',
-        engine: 'Autodesk APS → STEP → OpenCascade', status: 'warn',
-        hint: '3D-вид через облачную конвертацию Autodesk (APS). Файл отправляется на сервер Autodesk только после вашего подтверждения. Нужны бесплатные ключи APS (один раз).',
+        engine: 'APS через сервер владельца сайта — пока не подключён', status: 'warn',
+        hint: 'Посетителю регистрироваться не нужно. Для открытия IPT/IAM в 3D владелец сайта должен один раз подключить защищённый обработчик Autodesk APS. На текущей статической версии GitHub Pages это пока не настроено. Используйте STEP, STL или OBJ.',
     },
     {
         ext: 'catpart', label: 'CATIA Part', kind: 'ole', category: '3D-модели',
