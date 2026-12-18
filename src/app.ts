@@ -10,6 +10,7 @@ import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
 import { dwfxToSvg } from './converters/dwfx';
+import { extractOleThumbnail } from './converters/oleThumb';
 import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
@@ -411,6 +412,23 @@ export class App {
                 onStatus('Декодирование TIFF…');
                 const result = await tiffToPng(await entry.file.arrayBuffer());
                 return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
+            }
+            case 'ole': {
+                onStatus('Поиск встроенного превью…');
+                const thumb = extractOleThumbnail(await entry.file.arrayBuffer());
+                if (!thumb) {
+                    throw new OpenError(
+                        `В файле .${entry.ext} нет встроенного превью`,
+                        entry.spec.hint ?? 'Сохраните файл в STEP, DXF или PDF.',
+                    );
+                }
+                return new ImageViewer(
+                    host,
+                    this.objectUrl(thumb.blob),
+                    entry.name,
+                    thumb.blob.size,
+                    'только превью, геометрия не читается',
+                );
             }
             case 'dwfx': {
                 onStatus('Разбор DWFx…');

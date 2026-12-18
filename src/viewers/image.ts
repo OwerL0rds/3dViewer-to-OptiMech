@@ -18,7 +18,10 @@ export class ImageViewer implements ViewerHandle {
     private name = '';
     private updateCallback: (() => void) | null = null;
 
-    constructor(container: HTMLElement, url: string, name: string, size: number) {
+    private note: string | null;
+
+    constructor(container: HTMLElement, url: string, name: string, size: number, note?: string) {
+        this.note = note ?? null;
         this.container = container;
         this.fileSize = size;
         this.name = name;
@@ -90,6 +93,7 @@ export class ImageViewer implements ViewerHandle {
 
     panels(): PanelSection[] {
         const items: MetaItem[] = [
+            ...(this.note ? [{ label: 'Режим', value: this.note }] : []),
             {
                 label: 'Пиксели',
                 value: this.natural.width ? `${this.natural.width} × ${this.natural.height}` : '—',

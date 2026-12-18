@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -41,8 +41,9 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Векторные страницы DWFx (XPS) открываются в браузере. Встроенные шрифты и растровые заливки могут отображаться неточно. Формат DWF (W2D/W3D) не поддерживается: сохраните из AutoCAD/Design Review как DWFx, PDF или DXF.',
     },
     {
-        ext: 'dft', label: 'Solid Edge Draft', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'DFT — формат Solid Edge. В нём нет открытой спецификации, разобрать его в браузере нельзя. В Solid Edge: Файл → Сохранить как → DXF (или PDF). Тогда файл откроется здесь.',
+        ext: 'dft', label: 'Solid Edge Draft', kind: 'ole', category: 'Чертежи',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'DFT: только встроенное превью. Геометрия не читается. В Solid Edge: Файл → Сохранить как → DXF или PDF.',
     },
     {
         ext: 'dgn', label: 'MicroStation DGN', kind: 'unsupported', category: 'Чертежи', status: 'no',
@@ -64,8 +65,9 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Переводится в DXF: линии, полилинии, окружности, дуги, точки, текст, трассы и блоки. Остальные объекты могут отсутствовать. Лучше сохранить исходник в DXF.',
     },
     {
-        ext: 'slddrw', label: 'SolidWorks Drawing', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'SolidWorks: Файл → Сохранить как → DXF или PDF.',
+        ext: 'slddrw', label: 'SolidWorks Drawing', kind: 'ole', category: 'Чертежи',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'SLDDRW: только встроенное превью. Геометрия не читается. В SolidWorks: Файл → Сохранить как → DXF или PDF.',
     },
 
     // ------------------------------------------------------------ 3D-модели
@@ -91,17 +93,35 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Открываются меши и поверхности, у которых в файле сохранена триангуляция. NURBS без мешей не отобразятся: экспортируйте из Rhino в STEP или OBJ.',
     },
     {
-        ext: 'sldprt', label: 'SolidWorks Part', kind: 'unsupported', category: '3D-модели', status: 'no',
-        hint: 'SolidWorks: Сохранить как → STEP (.step) или STL/3MF.',
+        ext: 'sldprt', label: 'SolidWorks Part', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'SLDPRT: только встроенное превью. Геометрия не читается. В SolidWorks: Сохранить как → STEP или STL.',
     },
     {
-        ext: 'sldasm', label: 'SolidWorks Assembly', kind: 'unsupported', category: '3D-модели', status: 'no',
-        hint: 'Сохранить как → STEP или glTF/STL.',
+        ext: 'sldasm', label: 'SolidWorks Assembly', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'SLDASM: только встроенное превью. Геометрия не читается. В SolidWorks: Сохранить как → STEP или STL.',
     },
-    { ext: 'ipt', label: 'Inventor Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
-    { ext: 'iam', label: 'Inventor Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
-    { ext: 'catpart', label: 'CATIA Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP (AP214).' },
-    { ext: 'catproduct', label: 'CATIA Product', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP (AP214).' },
+    {
+        ext: 'ipt', label: 'Inventor Part', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'IPT: только встроенное превью. Геометрия не читается. В Inventor: Файл → Сохранить копию как → STEP.',
+    },
+    {
+        ext: 'iam', label: 'Inventor Assembly', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'IAM: только встроенное превью. Геометрия не читается. В Inventor: Файл → Сохранить копию как → STEP.',
+    },
+    {
+        ext: 'catpart', label: 'CATIA Part', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'CATPART: только встроенное превью. Геометрия не читается. Экспорт в STEP (AP214).',
+    },
+    {
+        ext: 'catproduct', label: 'CATIA Product', kind: 'ole', category: '3D-модели',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'CATPRODUCT: только встроенное превью. Геометрия не читается. Экспорт в STEP (AP214).',
+    },
     { ext: 'prt', label: 'Creo / NX Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP или IGES.' },
     { ext: 'asm', label: 'Creo Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
     { ext: 'skp', label: 'SketchUp', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ/DAE.' },
