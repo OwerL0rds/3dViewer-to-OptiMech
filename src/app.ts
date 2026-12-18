@@ -11,6 +11,7 @@ import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
 import { dwfxToSvg } from './converters/dwfx';
 import { extractOleThumbnail } from './converters/oleThumb';
+import { extractEmbeddedImages, pickLargestDecodable } from './converters/preview';
 import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
@@ -415,8 +416,21 @@ export class App {
             }
             case 'ole': {
                 onStatus('Поиск встроенного превью…');
-                const thumb = extractOleThumbnail(await entry.file.arrayBuffer());
-                if (!thumb) {
+                const buffer = await entry.file.arrayBuffer();
+                // 1) стандартная миниатюра в свойствах файла; 2) запасной вариант — любая
+                // встроенная PNG/JPEG/BMP, которую браузер способен декодировать
+                const thumb = extractOleThumbnail(buffer);
+                let previewUrl: string | null = thumb ? this.objectUrl(thumb.blob) : null;
+                let previewSize = thumb?.blob.size ?? 0;
+                if (!previewUrl) {
+                    const found = await pickLargestDecodable(extractEmbeddedImages(buffer));
+                    if (found) {
+                        this.objectUrls.add(found.url);
+                        previewUrl = found.url;
+                        previewSize = found.image.bytes;
+                    }
+                }
+                if (!previewUrl) {
                     throw new OpenError(
                         `В файле .${entry.ext} нет встроенного превью`,
                         entry.spec.hint ?? 'Сохраните файл в STEP, DXF или PDF.',
@@ -424,9 +438,9 @@ export class App {
                 }
                 return new ImageViewer(
                     host,
-                    this.objectUrl(thumb.blob),
+                    previewUrl,
                     entry.name,
-                    thumb.blob.size,
+                    previewSize,
                     'только превью, геометрия не читается',
                 );
             }
