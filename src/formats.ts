@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'cloud' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -103,14 +103,14 @@ export const FORMATS: FormatSpec[] = [
         hint: 'SLDASM: только встроенное превью. Геометрия не читается. В SolidWorks: Сохранить как → STEP или STL.',
     },
     {
-        ext: 'ipt', label: 'Inventor Part', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE)', status: 'warn',
-        hint: 'IPT: только встроенное превью. Геометрия не читается. В Inventor: Файл → Сохранить копию как → STEP.',
+        ext: 'ipt', label: 'Inventor Part', kind: 'cloud', category: '3D-модели',
+        engine: 'Autodesk APS → STEP → OpenCascade', status: 'warn',
+        hint: '3D-вид через облачную конвертацию Autodesk (APS). Файл отправляется на сервер Autodesk только после вашего подтверждения. Нужны бесплатные ключи APS (один раз).',
     },
     {
-        ext: 'iam', label: 'Inventor Assembly', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE)', status: 'warn',
-        hint: 'IAM: только встроенное превью. Геометрия не читается. В Inventor: Файл → Сохранить копию как → STEP.',
+        ext: 'iam', label: 'Inventor Assembly', kind: 'cloud', category: '3D-модели',
+        engine: 'Autodesk APS → STEP → OpenCascade', status: 'warn',
+        hint: '3D-вид через облачную конвертацию Autodesk (APS). Файл отправляется на сервер Autodesk только после вашего подтверждения. Нужны бесплатные ключи APS (один раз).',
     },
     {
         ext: 'catpart', label: 'CATIA Part', kind: 'ole', category: '3D-модели',
