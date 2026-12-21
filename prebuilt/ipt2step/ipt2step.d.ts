@@ -2,6 +2,16 @@
 /* eslint-disable */
 
 /**
+ * Размещения деталей внутри сборки (.iam) в виде JSON.
+ *
+ * Возвращает `{"occurrences":[{id,prototype,transform}], "products":[{id,kind,source_name,label,storage}]}`.
+ * Вхождение ссылается на определение через `prototype`; определение, которое
+ * хранится в отдельном файле, имеет `storage.kind == "file"` или `"external"`
+ * с путём к файлу детали.
+ */
+export function inventor_placements(input: Uint8Array | number[]): string;
+
+/**
  * Переводит содержимое файла .ipt или .iam в текст STEP (AP214).
  *
  * Возвращает байты файла STEP (ISO 10303-21). При ошибке — строку с описанием.
@@ -17,6 +27,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly inventor_placements: (a: number, b: number, c: number) => void;
     readonly ipt_to_step: (a: number, b: number, c: number) => void;
     readonly start: () => void;
     readonly __wbindgen_export: (a: number, b: number, c: number) => void;
