@@ -25,6 +25,28 @@ jobs:
           node-version: 20
           cache: npm
 
+      - name: Rust (stable) с целью wasm32
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Кэш cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm/ipt2step
+
+      - name: wasm-bindgen-cli 0.2.130
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Сборка декодера Inventor (ipt2step, WebAssembly)
+        working-directory: wasm/ipt2step
+        run: |
+          cargo build --release --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir "$GITHUB_WORKSPACE/public/vendor/ipt2step" \
+            --out-name ipt2step target/wasm32-unknown-unknown/release/ipt2step.wasm
+
       - name: Установка зависимостей
         run: npm ci
 

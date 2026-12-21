@@ -14,3 +14,6 @@ public/vendor/
 
 # скриншоты дымовых тестов
 /screenshots/
+
+# собирается в CI из wasm/ipt2step
+public/vendor/ipt2step/

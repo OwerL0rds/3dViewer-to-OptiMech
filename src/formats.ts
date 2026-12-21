@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'cloud' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'inventor' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -103,14 +103,14 @@ export const FORMATS: FormatSpec[] = [
         hint: 'SLDASM: только встроенное превью. Геометрия не читается. В SolidWorks: Сохранить как → STEP или STL.',
     },
     {
-        ext: 'ipt', label: 'Inventor Part', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE) / STEP', status: 'warn',
-        hint: 'IPT: превью открывается сразу без регистрации. Для интерактивного 3D: в Inventor Файл → Экспорт → STEP.',
+        ext: 'ipt', label: 'Inventor Part', kind: 'inventor', category: '3D-модели',
+        engine: 'cadmpeg (WebAssembly) → STEP → OpenCascade', status: 'ok',
+        hint: 'Геометрия читается прямо в браузере (открытый декодер cadmpeg), файл никуда не отправляется. Часть деталей с нестандартными поверхностями может быть неполной.',
     },
     {
-        ext: 'iam', label: 'Inventor Assembly', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE) / STEP', status: 'warn',
-        hint: 'IAM: превью открывается сразу без регистрации. Для интерактивного 3D: в Inventor Файл → Экспорт → STEP.',
+        ext: 'iam', label: 'Inventor Assembly', kind: 'inventor', category: '3D-модели',
+        engine: 'cadmpeg (WebAssembly) → STEP → OpenCascade', status: 'ok',
+        hint: 'Геометрия читается прямо в браузере (открытый декодер cadmpeg), файл никуда не отправляется. Часть деталей с нестандартными поверхностями может быть неполной.',
     },
     {
         ext: 'catpart', label: 'CATIA Part', kind: 'ole', category: '3D-модели',
