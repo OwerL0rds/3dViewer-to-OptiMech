@@ -1,6 +1,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const inventor_placements: (a: number, b: number, c: number) => void;
 export const ipt_to_step: (a: number, b: number, c: number) => void;
 export const start: () => void;
 export const __wbindgen_export: (a: number, b: number, c: number) => void;
