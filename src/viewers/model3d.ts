@@ -29,6 +29,14 @@ export interface ModelOpenOptions {
 const DEFAULT_MODEL_COLOR = 0xaebccb;
 
 export class Model3DViewer implements ViewerHandle {
+    /* линейка: две точки на модели, расстояние в единицах модели */
+    private rulerOn = false;
+    private rulerPoints: THREE.Vector3[] = [];
+    private rulerGroup = new THREE.Group();
+    private rulerText = '';
+    private rulerDown: { x: number; y: number } | null = null;
+    private rulerRaycaster = new THREE.Raycaster();
+    private rulerUnit = 'ед.';
     private container: HTMLElement;
     private renderer: THREE.WebGLRenderer;
     private scene: THREE.Scene;
@@ -68,6 +76,8 @@ export class Model3DViewer implements ViewerHandle {
         this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
         this.renderer.domElement.style.display = 'block';
         container.appendChild(this.renderer.domElement);
+        this.renderer.domElement.addEventListener('pointerdown', this.onRulerDown);
+        this.renderer.domElement.addEventListener('pointerup', this.onRulerUp);
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color('#0d1117');
@@ -114,7 +124,7 @@ export class Model3DViewer implements ViewerHandle {
         this.axes = new THREE.AxesHelper(50);
         (this.axes.material as THREE.Material).depthWrite = false;
 
-        this.scene.add(this.grid, this.axes, this.root);
+        this.scene.add(this.grid, this.axes, this.root, this.rulerGroup);
 
         this.observer = new ResizeObserver(() => this.resize());
         this.observer.observe(container);
@@ -193,6 +203,7 @@ export class Model3DViewer implements ViewerHandle {
         }
 
         this.formatLabel = ext === 'assembly' ? 'IAM' : ext.toUpperCase();
+        this.rulerUnit = ['step', 'stp', 'iges', 'igs', 'brep', 'assembly'].includes(ext) ? 'мм' : 'ед.';
         this.root.add(object);
         this.root.updateMatrixWorld(true);
 
@@ -633,9 +644,90 @@ export class Model3DViewer implements ViewerHandle {
         return sections;
     }
 
+    /* ------------------------------------------------------------- линейка */
+    private onRulerDown = (event: PointerEvent): void => {
+        this.rulerDown = { x: event.clientX, y: event.clientY };
+    };
+
+    private onRulerUp = (event: PointerEvent): void => {
+        const down = this.rulerDown;
+        this.rulerDown = null;
+        if (!this.rulerOn || !down) return;
+        // сдвиг мыши — это вращение модели, а не выбор точки
+        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        this.rulerRaycaster.setFromCamera(ndc, this.camera);
+        const hit = this.rulerRaycaster
+            .intersectObject(this.root, true)
+            .find((h) => (h.object as THREE.Mesh).isMesh);
+        if (hit) this.addRulerPoint(hit.point.clone());
+    };
+
+    private addRulerPoint(point: THREE.Vector3): void {
+        if (this.rulerPoints.length === 2) this.clearRuler();
+        this.rulerPoints.push(point);
+        const size = this.box.isEmpty() ? 1 : this.box.getSize(new THREE.Vector3()).length();
+        const marker = new THREE.Mesh(
+            new THREE.SphereGeometry(size * 0.004, 12, 8),
+            new THREE.MeshBasicMaterial({ color: 0xffb020, depthTest: false }),
+        );
+        marker.position.copy(point);
+        marker.renderOrder = 10;
+        this.rulerGroup.add(marker);
+
+        if (this.rulerPoints.length === 2) {
+            const [a, b] = this.rulerPoints;
+            const line = new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints([a, b]),
+                new THREE.LineBasicMaterial({ color: 0xffb020, depthTest: false }),
+            );
+            line.renderOrder = 9;
+            this.rulerGroup.add(line);
+            const d = a.distanceTo(b);
+            const dx = Math.abs(b.x - a.x);
+            const dy = Math.abs(b.y - a.y);
+            const dz = Math.abs(b.z - a.z);
+            const u = this.rulerUnit;
+            this.rulerText = `${d.toFixed(2)} ${u}  (ΔX ${dx.toFixed(2)}, ΔY ${dy.toFixed(2)}, ΔZ ${dz.toFixed(2)})`;
+        } else {
+            this.rulerText = 'выберите вторую точку';
+        }
+    }
+
+    private clearRuler(): void {
+        for (const child of [...this.rulerGroup.children]) {
+            const mesh = child as THREE.Mesh;
+            mesh.geometry?.dispose();
+            (mesh.material as THREE.Material | undefined)?.dispose();
+            this.rulerGroup.remove(child);
+        }
+        this.rulerPoints = [];
+        this.rulerText = '';
+    }
+
+    private toggleRuler(): void {
+        this.rulerOn = !this.rulerOn;
+        this.renderer.domElement.style.cursor = this.rulerOn ? 'crosshair' : '';
+        if (this.rulerOn && this.rulerPoints.length === 0) this.rulerText = 'кликните первую точку на модели';
+    }
+
     /* -------------------------------------------------------------- кнопки */
     toolbar(): ToolButton[] {
         return [
+            {
+                id: 'ruler', label: 'Линейка', icon: 'ruler', group: 'measure', active: this.rulerOn,
+                title: 'Измерение: кликните две точки на модели',
+                onClick: () => this.toggleRuler(),
+            },
+            {
+                id: 'ruler-clear', label: 'Очистить', icon: 'reset', group: 'measure',
+                title: 'Удалить измерение линейкой',
+                onClick: () => this.clearRuler(),
+            },
             { id: 'fit', label: 'Вписать', icon: 'fit', group: 'view', title: 'Вписать модель в окно (F)', onClick: () => this.fit() },
             { id: 'iso', label: 'Изо', icon: 'iso', group: 'view', title: 'Изометрический вид', onClick: () => this.setView(new THREE.Vector3(1, 0.85, 1.15)) },
             { id: 'front', label: 'Спереди', icon: 'front', group: 'view', title: 'Вид спереди', onClick: () => this.setView(new THREE.Vector3(0, 0, 1)) },
@@ -687,7 +779,8 @@ export class Model3DViewer implements ViewerHandle {
 
     statusText(): string {
         const cloud = this.pointCloud ? 'облако точек · ' : '';
-        return `${cloud}треугольников: ${formatNumber(this.stats.triangles)} · объектов: ${formatNumber(this.stats.parts)}`;
+        const rule = this.rulerText ? ` · линейка: ${this.rulerText}` : '';
+        return `${cloud}треугольников: ${formatNumber(this.stats.triangles)} · объектов: ${formatNumber(this.stats.parts)}${rule}`;
     }
 
     async screenshot(): Promise<Blob | null> {
@@ -713,6 +806,9 @@ export class Model3DViewer implements ViewerHandle {
         (this.axes.material as THREE.Material).dispose();
         this.renderer.dispose();
         this.renderer.forceContextLoss?.();
+        this.renderer.domElement.removeEventListener('pointerdown', this.onRulerDown);
+        this.renderer.domElement.removeEventListener('pointerup', this.onRulerUp);
+        this.clearRuler();
         this.renderer.domElement.remove();
         this.scene.clear();
     }

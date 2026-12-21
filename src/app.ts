@@ -104,6 +104,8 @@ export class App {
     constructor() {
         this.viewerMount.appendChild(this.canvasHost);
         this.viewport.insertBefore(this.viewerMount, this.overlay);
+        // строка состояния обновляется после каждого клика в области просмотра (линейка)
+        this.viewport.addEventListener('pointerup', () => setTimeout(() => this.renderStatus(), 0));
         this.fileInput.accept = FILE_ACCEPT;
         this.wireEvents();
         this.renderFileList();
@@ -201,6 +203,7 @@ export class App {
         void Promise.resolve(button.onClick()).then(() => {
             this.renderToolbar();
             this.renderInspector();
+            this.renderStatus();
         });
     }
 
