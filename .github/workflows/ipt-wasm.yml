@@ -1,7 +1,7 @@
 name: Build IPT to STEP (WebAssembly)
 
-# Собирает браузерный модуль ipt2step (.ipt/.iam → STEP) и сохраняет его
-# как артефакт. Файлы пользователей сюда не попадают.
+# Собирает браузерный модуль ipt2step (.ipt/.iam → STEP) и сохраняет готовую
+# сборку в ветке prebuilt/ipt2step. Файлы пользователей сюда не попадают.
 on:
   workflow_dispatch:
   push:
@@ -13,10 +13,15 @@ on:
 permissions:
   contents: write
 
+# Новый запуск отменяет устаревший: не копим очередь сборок
+concurrency:
+  group: ipt-wasm-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   wasm:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -29,28 +34,27 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: wasm/ipt2step
+          cache-on-failure: false
 
       - name: wasm-bindgen-cli 0.2.130
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
 
-      - name: Сборка модуля
-        working-directory: wasm/ipt2step
-        run: cargo build --release --target wasm32-unknown-unknown
-
-      - name: Генерация JS-обвязки
+      - name: Сборка модуля и JS-обвязки
         working-directory: wasm/ipt2step
         run: |
+          cargo build --release --target wasm32-unknown-unknown
           wasm-bindgen --target web --out-dir out --out-name ipt2step \
             target/wasm32-unknown-unknown/release/ipt2step.wasm
           ls -la out
 
+      # Один артефакт для проверки; готовую сборку в git сохраняем только при изменении
       - uses: actions/upload-artifact@v4
         with:
           name: ipt2step-web
           path: wasm/ipt2step/out/
-          retention-days: 14
+          retention-days: 7
 
       - name: Сохранить готовую сборку в ветке (prebuilt/ipt2step)
         run: |
@@ -61,4 +65,5 @@ jobs:
           git add -f prebuilt/ipt2step
           if git diff --cached --quiet; then echo "без изменений"; exit 0; fi
           git commit -m "Сборка ipt2step (WASM) из $GITHUB_SHA"
+          git pull --rebase -q origin "$GITHUB_REF_NAME" || true
           git push origin "HEAD:${GITHUB_REF_NAME}"
