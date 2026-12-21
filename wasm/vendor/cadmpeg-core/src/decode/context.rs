@@ -1,0 +1,748 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Decode state, decompression limits, and session lifecycle.
+
+use std::cell::Cell;
+use std::io::SeekFrom;
+
+use crate::{CodecError, ReadSeek};
+
+use super::arena::DecodeArena;
+use super::budget::{DecodeBudget, DepthGuard};
+use super::demand::{DecodeDemand, Product};
+use super::depth::DecodeDepth;
+use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+use super::policy::DecodePolicy;
+use super::space::{ByteRange, SpaceId};
+use super::view::{u64_from_index, View};
+
+/// Which decompression allowance a refusal exceeded.
+#[derive(Clone, Copy)]
+enum ExpansionAllowance {
+    /// The session's cumulative allowance.
+    Total,
+    /// The allowance of one expansion.
+    PerExpand,
+}
+
+/// Cap on the initial per-expand reservation before any output is produced.
+const RESERVE_CLAMP: usize = 8 * 1024 * 1024;
+
+/// Shared monotonic decode state.
+#[derive(Debug)]
+pub struct DecodeContext<'a> {
+    pub(super) arena: &'a DecodeArena,
+    demand: DecodeDemand,
+    pub(super) budget: DecodeBudget,
+    pub(super) derived_spaces: Cell<usize>,
+    pub(super) companions: Option<&'a dyn super::companion::Companions>,
+    pub(super) spool: Option<&'a dyn super::spool::Spool>,
+}
+
+impl<'a> DecodeContext<'a> {
+    /// Creates one session before input acquisition and detection.
+    pub fn new(
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        demand: impl Into<DecodeDemand>,
+    ) -> Self {
+        Self {
+            arena,
+            demand: demand.into(),
+            budget: DecodeBudget::new(*policy, 0),
+            derived_spaces: Cell::new(0),
+            companions: None,
+            spool: None,
+        }
+    }
+
+    /// Starts post-decode processing with the measured byte length of an already
+    /// loaded input. This admits the input-proportional allowances without
+    /// keeping another copy of the source bytes. Format-declared counts must
+    /// not be used as the input length.
+    pub fn for_loaded_input(
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        input_bytes: u64,
+    ) -> Result<Self, CodecError> {
+        Self::for_loaded_input_with_demand(arena, policy, input_bytes, DecodeDemand::everything())
+    }
+
+    /// Admit a loaded input for validation with the consumer's decode demand.
+    pub fn for_loaded_input_with_demand(
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        input_bytes: u64,
+        demand: impl Into<DecodeDemand>,
+    ) -> Result<Self, CodecError> {
+        let ctx = Self::new(arena, policy, demand);
+        ctx.budget
+            .charge_input(input_bytes, "admit loaded input length")?;
+        Ok(ctx)
+    }
+
+    /// Reads the root input under `max_input_bytes`, copies it into the arena,
+    /// registers the root space, establishes input-proportional allowances,
+    /// and returns the context and root view.
+    pub fn read_root(
+        reader: &mut dyn ReadSeek,
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        demand: impl Into<DecodeDemand>,
+    ) -> Result<(Self, View<'a>), CodecError> {
+        if reader.seek(SeekFrom::End(0)).is_ok() {
+            reader.rewind().map_err(CodecError::Io)?;
+        }
+        let ctx = Self::new(arena, policy, demand);
+        let mut buffer = Vec::new();
+        ctx.complete_input(reader, &mut buffer)?;
+        let bytes = arena.alloc(buffer.into_boxed_slice());
+        Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
+    }
+
+    /// Builds a full-depth context over caller-owned root bytes. The arena still backs any expansions produced during
+    /// decode.
+    pub fn from_root_bytes(
+        bytes: &'a [u8],
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+    ) -> Result<(Self, View<'a>), CodecError> {
+        Self::from_root_bytes_at(bytes, arena, policy, DecodeDepth::Design)
+    }
+
+    /// Builds a context over caller-owned root bytes that requests `demand`.
+    pub fn from_root_bytes_at(
+        bytes: &'a [u8],
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        demand: impl Into<DecodeDemand>,
+    ) -> Result<(Self, View<'a>), CodecError> {
+        Self::from_bytes_limit(bytes, arena, policy, demand.into()).map_err(Into::into)
+    }
+
+    /// Builds a full-depth root context with a resource-only refusal channel.
+    pub fn from_root_bytes_limit(
+        bytes: &'a [u8],
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+    ) -> Result<(Self, View<'a>), ResourceLimit> {
+        Self::from_bytes_limit(bytes, arena, policy, DecodeDemand::everything())
+    }
+
+    fn from_bytes_limit(
+        bytes: &'a [u8],
+        arena: &'a DecodeArena,
+        policy: &DecodePolicy,
+        demand: DecodeDemand,
+    ) -> Result<(Self, View<'a>), ResourceLimit> {
+        let length = u64_from_index(bytes.len());
+        if length > policy.limits.max_input_bytes {
+            return Err(root_limit(
+                ResourceFailure::BudgetExceeded,
+                policy.limits.max_input_bytes,
+                length,
+            ));
+        }
+        let ctx = DecodeContext {
+            arena,
+            demand,
+            budget: DecodeBudget::new(*policy, length),
+            derived_spaces: Cell::new(0),
+            companions: None,
+            spool: None,
+        };
+        Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
+    }
+
+    /// Returns the decode policy in force.
+    pub fn policy(&self) -> &DecodePolicy {
+        self.budget.policy()
+    }
+
+    /// Returns what the caller reads.
+    pub fn demand(&self) -> DecodeDemand {
+        self.demand
+    }
+
+    /// Returns the depth the caller requested.
+    pub fn depth(&self) -> DecodeDepth {
+        self.demand.depth()
+    }
+
+    /// Returns whether the caller reads `product`.
+    pub fn wants(&self, product: Product) -> bool {
+        self.demand.wants(product)
+    }
+
+    /// Whether the caller reads the native namespace of `codec`.
+    pub fn wants_native(&self, codec: &str) -> bool {
+        self.demand.wants_native(codec)
+    }
+
+    /// Returns whether the caller requested only the container layer.
+    pub fn container_only(&self) -> bool {
+        self.depth() == DecodeDepth::Container
+    }
+
+    fn decompression_allowance(&self) -> u64 {
+        self.budget.decompression_allowance()
+    }
+
+    /// The largest size one expansion may declare: the smaller of
+    /// `max_decompressed_bytes_per_expand` and its input-proportional
+    /// allowance.
+    ///
+    /// A codec compares a declared expansion size against it before
+    /// [`DecodeContext::begin_expand`], so a declared size above it is a
+    /// per-input bound that skips one member instead of fusing the session.
+    #[must_use]
+    pub fn per_expand_allowance(&self) -> u64 {
+        self.policy()
+            .per_expand_allowance(self.budget.input_bytes())
+    }
+
+    /// Charges `bytes` that the session reads from memory as input, as a
+    /// writer reads its retained source: under `max_input_bytes`, and
+    /// raising the input-proportional allowances as a read root does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CodecError::ResourceLimit`] where the input ceiling refuses
+    /// the charge or a refusal already fused the session.
+    pub fn charge_input(&self, bytes: u64, operation: &'static str) -> Result<(), CodecError> {
+        self.budget.charge_input(bytes, operation)
+    }
+
+    /// Opens `bytes`, held in memory, as input of this session: charges them
+    /// as [`Self::charge_input`] does and returns a view over them in an
+    /// address space of their own. A writer reads a buffer it holds through
+    /// this, so the reading counts against the caller's ceilings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CodecError::ResourceLimit`] where the input ceiling refuses
+    /// the bytes or a refusal already fused the session.
+    pub fn open_input<'v>(
+        &self,
+        bytes: &'v [u8],
+        operation: &'static str,
+    ) -> Result<View<'v>, CodecError> {
+        self.charge_input(u64_from_index(bytes.len()), operation)?;
+        let space = self.allocate_space()?;
+        Ok(View::over_space(bytes, space))
+    }
+
+    /// Charges bytes that decoded output keeps for the rest of the session.
+    ///
+    /// This is the one retained-bytes chokepoint: native record text, arena
+    /// buffers, and retained copies of source bytes call it. Temporary and
+    /// derived storage is not charged.
+    pub fn retain_bytes(&self, bytes: u64, operation: &'static str) -> Result<(), CodecError> {
+        self.budget
+            .retain_bytes(bytes, operation)
+            .map_err(Into::into)
+    }
+
+    /// Retained bytes the session can still afford: the retained-byte
+    /// allowance (the smaller of `max_retained_bytes` and the
+    /// input-proportional allowance) minus the bytes already retained, or zero
+    /// after a refusal fused the session.
+    ///
+    /// A codec uses this only to decide whether to skip optional enrichment
+    /// before it builds the enrichment, and reports the skip as a loss. It
+    /// does not reserve anything: the bytes the codec keeps are still charged
+    /// through [`DecodeContext::retain_bytes`], which can still refuse.
+    #[must_use]
+    pub fn retained_bytes_available(&self) -> u64 {
+        self.budget.retained_bytes_available()
+    }
+
+    pub(super) fn allocate_space(&self) -> Result<SpaceId, CodecError> {
+        let used = self.derived_spaces.get();
+        self.budget.record(super::transaction::Event::Space(used));
+        // Root owns zero; every other `usize` value identifies a derived space.
+        let index = used.checked_add(1).ok_or_else(|| {
+            CodecError::NotImplemented("decode address spaces are exhausted".into())
+        })?;
+        self.derived_spaces.set(index);
+        Ok(SpaceId::from_index(index))
+    }
+
+    /// Records a permanent fuse and returns the resource error to propagate.
+    fn fuse(
+        &self,
+        reason: ResourceFailure,
+        allowance: ExpansionAllowance,
+        amount: u64,
+        operation: &'static str,
+    ) -> CodecError {
+        let (scope, limit) = match allowance {
+            ExpansionAllowance::Total => (LimitScope::Session, self.decompression_allowance()),
+            ExpansionAllowance::PerExpand => (LimitScope::Part, self.per_expand_allowance()),
+        };
+        self.budget
+            .refuse_resource(ResourceLimit {
+                scope,
+                dimension: ResourceDimension::DecompressedBytes,
+                reason,
+                limit,
+                used: self.budget.decompressed_used(),
+                additional: amount,
+                operation,
+            })
+            .into()
+    }
+
+    /// Allocates `count` copies of `value` with fallible allocation.
+    ///
+    /// Use this instead of `vec![value; parsed_count]` for a count read from
+    /// the input; validate the count against the bytes it describes first
+    /// (`View::counted`, `bounded_len`).
+    pub fn alloc_filled<T: Clone>(
+        &self,
+        count: usize,
+        value: T,
+        operation: &'static str,
+    ) -> Result<Vec<T>, CodecError> {
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| {
+            self.budget
+                .retained_allocation_failed(u64_from_index(count), operation)
+        })?;
+        values.resize(count, value);
+        Ok(values)
+    }
+
+    /// Charges admitted entities.
+    pub fn charge_entities(&self, count: u64, operation: &'static str) -> Result<(), CodecError> {
+        self.budget.charge_entities(count, operation)
+    }
+
+    /// Admits the bytes and records of one optional output together.
+    ///
+    /// If either limit refuses, neither counter advances and the session
+    /// remains usable. A refusal already in force is returned unchanged.
+    pub fn admit_optional(
+        &self,
+        bytes: u64,
+        entities: u64,
+        operation: &'static str,
+    ) -> Result<(), ResourceLimit> {
+        self.budget.admit_optional(bytes, entities, operation)
+    }
+
+    /// Charges entities newly present since `admitted`, then advances `admitted`.
+    ///
+    /// Codecs call this at admission boundaries so `max_entities` refuses further
+    /// work instead of only reporting after a finished IR is built.
+    pub fn admit_entities(
+        &self,
+        current: u64,
+        admitted: &mut u64,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        if current < *admitted {
+            *admitted = current;
+            return Ok(());
+        }
+        let additional = current - *admitted;
+        self.charge_entities(additional, operation)?;
+        *admitted = current;
+        Ok(())
+    }
+
+    /// Enters one recursive nesting level until the returned guard is dropped.
+    pub fn enter_nested(&self, operation: &'static str) -> Result<DepthGuard<'_>, CodecError> {
+        self.enter_nested_limit(operation).map_err(Into::into)
+    }
+
+    /// The nesting levels [`Self::enter_nested`] admits below the current
+    /// depth before it refuses. Reading it charges nothing.
+    pub fn nesting_headroom(&self) -> u64 {
+        self.budget.nesting_headroom()
+    }
+
+    /// Enters one nesting level with a resource-only refusal.
+    pub fn enter_nested_limit(
+        &self,
+        operation: &'static str,
+    ) -> Result<DepthGuard<'_>, ResourceLimit> {
+        self.budget.enter_nested(operation)
+    }
+
+    /// Returns the resource refusal that has fused this decode session.
+    pub fn resource_refusal(&self) -> Option<ResourceLimit> {
+        self.budget.fused()
+    }
+
+    // --- decompression ------------------------------------------------------
+
+    /// Begins an expansion whose output is charged incrementally and becomes
+    /// available only after successful finalization.
+    pub fn begin_expand(&self, spec: ExpandSpec) -> Result<ExpandWriter<'_, 'a>, CodecError> {
+        self.budget.record(super::transaction::Event::Expand(spec));
+        self.admit_expand(spec)?;
+        let mut buffer: Vec<u8> = Vec::new();
+        let reserve = match spec {
+            // A declared size the address space cannot name is above the cap,
+            // so the cap is the reservation either way.
+            ExpandSpec::Exact(size) => match usize::try_from(size) {
+                Ok(size) => size.min(RESERVE_CLAMP),
+                Err(_) => RESERVE_CLAMP,
+            },
+            ExpandSpec::Unknown => 0,
+        };
+        if reserve > 0 {
+            buffer.try_reserve(reserve).map_err(|_| {
+                self.fuse(
+                    ResourceFailure::AllocationFailed,
+                    ExpansionAllowance::PerExpand,
+                    u64_from_index(reserve),
+                    "begin_expand",
+                )
+            })?;
+        }
+        Ok(ExpandWriter {
+            ctx: self,
+            spec,
+            buffer,
+        })
+    }
+
+    pub(super) fn admit_expand(&self, spec: ExpandSpec) -> Result<(), CodecError> {
+        if let Some(limit) = self.budget.fused() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if let ExpandSpec::Exact(size) = spec {
+            let per_expand = self.per_expand_allowance();
+            if size > per_expand {
+                return Err(self.fuse(
+                    ResourceFailure::BudgetExceeded,
+                    ExpansionAllowance::PerExpand,
+                    size,
+                    "begin_expand",
+                ));
+            }
+            if self
+                .decompression_allowance()
+                .checked_sub(self.budget.decompressed_used())
+                .is_none_or(|remaining| size > remaining)
+            {
+                return Err(self.fuse(
+                    ResourceFailure::BudgetExceeded,
+                    ExpansionAllowance::Total,
+                    size,
+                    "begin_expand",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies several input extents into one derived view.
+    pub fn concat_views(&self, inputs: &[View<'_>]) -> Result<View<'a>, CodecError> {
+        if let Some(limit) = self.budget.fused() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if inputs.is_empty() {
+            return Err(CodecError::Malformed(
+                "cannot concatenate an empty view list".into(),
+            ));
+        }
+        let total = inputs.iter().try_fold(0usize, |total, view| {
+            total.checked_add(view.window().len()).ok_or_else(|| {
+                self.budget.refuse(
+                    ResourceDimension::RetainedBytes,
+                    ResourceFailure::BudgetExceeded,
+                    self.budget.policy().limits.max_retained_bytes,
+                    u64_from_index(total),
+                    u64_from_index(view.window().len()),
+                    "concat_views",
+                )
+            })
+        })?;
+        self.retain_bytes(u64_from_index(total), "concat_views")?;
+        let mut buffer = Vec::new();
+        buffer.try_reserve_exact(total).map_err(|_| {
+            self.budget
+                .retained_allocation_failed(u64_from_index(total), "concat_views")
+        })?;
+        for view in inputs {
+            buffer.extend_from_slice(view.window());
+        }
+        let bytes = self.arena.alloc(buffer.into_boxed_slice());
+        let space = self.allocate_space()?;
+        Ok(View::over_space(bytes, space))
+    }
+
+    /// Concatenates owned chunks into one retained buffer without an arena copy.
+    pub fn concat_retained(
+        &self,
+        inputs: &[Vec<u8>],
+        operation: &'static str,
+    ) -> Result<Vec<u8>, CodecError> {
+        if let Some(limit) = self.budget.fused() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if inputs.is_empty() {
+            return Err(CodecError::Malformed(
+                "cannot concatenate an empty buffer list".into(),
+            ));
+        }
+        let total = inputs.iter().try_fold(0_usize, |total, input| {
+            total.checked_add(input.len()).ok_or_else(|| {
+                CodecError::NotImplemented("retained concatenation exceeds usize".into())
+            })
+        })?;
+        let total_bytes = crate::decode::u64_from_index(total);
+        self.retain_bytes(total_bytes, operation)?;
+        let mut buffer = Vec::new();
+        buffer.try_reserve_exact(total).map_err(|_| {
+            self.budget
+                .retained_allocation_failed(total_bytes, operation)
+        })?;
+        for input in inputs {
+            buffer.extend_from_slice(input);
+        }
+        Ok(buffer)
+    }
+
+    /// Registers a stored (uncompressed) child range as a space that borrows
+    /// the parent bytes without copying.
+    ///
+    /// `range` is expressed in the parent view's own space coordinates and must
+    /// lie within the parent window; a range that escapes the parent is refused
+    /// here, at the request site, exactly as [`View::child`] refuses. No bytes
+    /// are copied. It is the archive-entry counterpart of [`DecodeContext::begin_expand`] —
+    /// stored ZIP entries take this path, compressed ones take the expander.
+    /// Registration still refuses on a fused context so a stored entry cannot be
+    /// admitted after a refusal.
+    pub fn register_slice<'v>(
+        &self,
+        parent: View<'v>,
+        range: ByteRange,
+    ) -> Result<View<'v>, CodecError> {
+        if let Some(limit) = self.budget.fused() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        let start = usize::try_from(range.start).ok();
+        let end = usize::try_from(range.end).ok();
+        let child = start
+            .zip(end)
+            .and_then(|(start, end)| parent.child(start, end))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "stored slice [{}, {}) escapes parent space {}",
+                    range.start,
+                    range.end,
+                    parent.space().index()
+                ))
+            })?;
+
+        let space = self.allocate_space()?;
+        Ok(View::over_space(child.window(), space))
+    }
+
+    // --- lifecycle ----------------------------------------------------------
+
+    /// Closes a decode or inspection session, returning a fused resource error
+    /// even when codec code swallowed the charge that caused it.
+    pub fn finish_session(self) -> Result<(), CodecError> {
+        if let Some(limit) = self.budget.fused() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        Ok(())
+    }
+}
+
+fn root_limit(reason: ResourceFailure, limit: u64, used: u64) -> ResourceLimit {
+    if used <= limit {
+        return ResourceLimit {
+            scope: LimitScope::Session,
+            dimension: ResourceDimension::InputBytes,
+            reason,
+            limit,
+            used,
+            additional: 0,
+            operation: "read_root",
+        };
+    }
+    let additional = used - limit;
+    ResourceLimit {
+        scope: LimitScope::Session,
+        dimension: ResourceDimension::InputBytes,
+        reason,
+        limit,
+        used,
+        additional,
+        operation: "read_root",
+    }
+}
+
+/// How much output an expansion is expected to produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpandSpec {
+    /// A declared exact size, enforced per-write and at finalize.
+    Exact(u64),
+    /// No trustworthy declared size: the decompression limits apply.
+    Unknown,
+}
+
+/// Writes decompressed output under incremental charging.
+#[derive(Debug)]
+pub struct ExpandWriter<'ctx, 'a> {
+    ctx: &'ctx DecodeContext<'a>,
+    spec: ExpandSpec,
+    buffer: Vec<u8>,
+}
+
+impl<'a> ExpandWriter<'_, 'a> {
+    /// Appends decompressed output, charging before it is retained.
+    pub fn write(&mut self, data: &[u8]) -> Result<(), CodecError> {
+        let len = u64_from_index(data.len());
+        let new_written = self.written().checked_add(len).ok_or_else(|| {
+            self.ctx.fuse(
+                ResourceFailure::BudgetExceeded,
+                ExpansionAllowance::PerExpand,
+                len,
+                "expand_write",
+            )
+        })?;
+        match self.spec {
+            ExpandSpec::Exact(size) if new_written > size => {
+                return Err(CodecError::malformed(format_args!(
+                    "expansion exceeded declared exact size {size}"
+                )))
+            }
+            _ => {}
+        }
+        let per_expand = self.ctx.per_expand_allowance();
+        if new_written > per_expand {
+            return Err(self.ctx.fuse(
+                ResourceFailure::BudgetExceeded,
+                ExpansionAllowance::PerExpand,
+                len,
+                "expand_write",
+            ));
+        }
+        self.ctx.budget.charge_decompressed(len, "expand_write")?;
+        self.buffer.try_reserve(data.len()).map_err(|_| {
+            self.ctx.fuse(
+                ResourceFailure::AllocationFailed,
+                ExpansionAllowance::PerExpand,
+                len,
+                "expand_write",
+            )
+        })?;
+        self.buffer.extend_from_slice(data);
+        Ok(())
+    }
+
+    /// Finalizes the expansion, stores it in the arena, and registers its space.
+    pub fn finalize(self) -> Result<View<'a>, CodecError> {
+        self.check_exact()?;
+        let bytes = self.ctx.arena.alloc(self.buffer.into_boxed_slice());
+        let space = self.ctx.allocate_space()?;
+        Ok(View::over_space(bytes, space))
+    }
+
+    /// Finalizes an expansion directly into a caller-owned buffer.
+    /// The expansion budget already admits its bytes, so no retained copy occurs.
+    pub fn finalize_owned(self) -> Result<Vec<u8>, CodecError> {
+        self.check_exact()?;
+        Ok(self.buffer)
+    }
+
+    fn check_exact(&self) -> Result<(), CodecError> {
+        if let ExpandSpec::Exact(size) = self.spec {
+            if self.written() != size {
+                return Err(CodecError::malformed(format_args!(
+                    "expansion produced {} of declared exact {size} bytes",
+                    self.written()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns how many bytes have been written so far.
+    pub fn written(&self) -> u64 {
+        u64_from_index(self.buffer.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ByteRange, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    use std::io::{self, Cursor, Read, Seek, SeekFrom};
+
+    struct RewindFails(Cursor<Vec<u8>>);
+
+    impl Read for RewindFails {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buffer)
+        }
+    }
+
+    impl Seek for RewindFails {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            if position == SeekFrom::Start(0) {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "rewind denied",
+                ))
+            } else {
+                self.0.seek(position)
+            }
+        }
+    }
+
+    #[test]
+    fn root_reader_preserves_bytes_across_fixed_chunk_boundaries() {
+        let mut bytes = vec![0x5a_u8; 8193];
+        bytes[8192] = 0x7f;
+        let mut reader = Cursor::new(bytes.clone());
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::read_root(
+            &mut reader,
+            &arena,
+            &DecodePolicy::default(),
+            DecodeDepth::Design,
+        )
+        .expect("root is admitted");
+        assert_eq!(root.window(), bytes.as_slice());
+    }
+
+    #[test]
+    fn root_reader_propagates_failed_rewind_after_a_successful_size_probe() {
+        let arena = DecodeArena::new();
+        let mut reader = RewindFails(Cursor::new(b"not empty".to_vec()));
+        assert!(matches!(
+            DecodeContext::read_root(
+                &mut reader,
+                &arena,
+                &DecodePolicy::default(),
+                DecodeDepth::Design
+            ),
+            Err(crate::CodecError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
+    }
+
+    #[test]
+    fn exhausted_space_ids_refuse_registration_without_reusing_an_id() {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(b"x", &arena, &DecodePolicy::default())
+            .expect("test input fits the policy");
+        ctx.derived_spaces.set(usize::MAX - 1);
+        let range = ByteRange { start: 0, end: 1 };
+        let view = ctx
+            .register_slice(root, range)
+            .expect("maximum space id is allocatable");
+        assert_eq!(view.space().index(), usize::MAX);
+        let error = ctx
+            .register_slice(root, range)
+            .expect_err("space IDs are exhausted");
+        assert!(matches!(error, crate::CodecError::NotImplemented(_)));
+        assert!(ctx.register_slice(root, range).is_err());
+    }
+}

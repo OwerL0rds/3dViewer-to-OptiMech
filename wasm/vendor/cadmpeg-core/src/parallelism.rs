@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The number of worker threads one decode, measurement or digest may use,
+//! and a schedule that runs independent items on them in item order. The
+//! worker threads stay between calls while calls keep coming.
+
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+pub(crate) mod pool;
+
+use pool::WorkerPool;
+
+/// Names the environment variable that caps the worker threads of one call.
+/// A test runner that already runs a test per core sets it to 1.
+pub const THREADS_ENV: &str = "CADMPEG_THREADS";
+
+/// Returns the worker threads one call may use: `CADMPEG_THREADS` when it
+/// holds a positive integer, else the available parallelism. Every value
+/// gives the same output; 1 takes each site's serial path.
+#[must_use]
+pub fn parallelism() -> usize {
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    *THREADS.get_or_init(|| {
+        std::env::var(THREADS_ENV)
+            .ok()
+            .and_then(|value| value.parse::<NonZeroUsize>().ok())
+            .or_else(|| std::thread::available_parallelism().ok())
+            .map_or(1, NonZeroUsize::get)
+    })
+}
+
+/// Runs `caller` on the calling thread while up to `helpers` workers of the
+/// process's pool each run `task` once, returning what `caller` returned once
+/// every started run of `task` has returned.
+pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnce() -> R) -> R {
+    WorkerPool::global().join(helpers, task, caller)
+}
+
+type IdleCleanups = Mutex<Vec<fn()>>;
+
+static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();
+
+/// Registers a cleanup hook called on each worker thread when it becomes idle.
+/// Duplicate function pointers are registered once.
+pub fn register_worker_idle_cleanup(hook: fn()) {
+    let hooks = WORKER_IDLE_CLEANUPS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = hooks.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard
+        .iter()
+        .any(|&existing| std::ptr::fn_addr_eq(existing, hook))
+    {
+        guard.push(hook);
+    }
+}
+
+pub(crate) fn run_worker_idle_cleanups() {
+    let Some(hooks) = WORKER_IDLE_CLEANUPS.get() else {
+        return;
+    };
+    let hooks: Vec<fn()> = hooks.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    for hook in hooks {
+        hook();
+    }
+}
+
+/// Time the items of one [`Schedule::ordered`] call run on the calling thread
+/// before the rest start worker threads, so that a short call starts none.
+const SERIAL_SPAN: Duration = Duration::from_millis(5);
+
+/// How [`Schedule::ordered`] divides the items of one call between the
+/// calling thread and worker threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Schedule {
+    /// Time items run on the calling thread before workers start.
+    pub serial_span: Duration,
+    /// Most threads that run the items of one call, the calling thread
+    /// included.
+    pub workers: usize,
+}
+
+impl Default for Schedule {
+    /// A 5 ms serial span and [`parallelism`] workers.
+    fn default() -> Self {
+        Self {
+            serial_span: SERIAL_SPAN,
+            workers: parallelism(),
+        }
+    }
+}
+
+/// The results of one [`Schedule::ordered`] call: those of the first items,
+/// which ran on the calling thread, then those of the rest, which ran on
+/// worker threads. Each part is in item order.
+#[derive(Debug)]
+pub struct Ordered<R, P> {
+    /// Results of `serial`, for the items before `parallel`'s.
+    pub serial: Vec<R>,
+    /// Results of `parallel`, for the remaining items.
+    pub parallel: Vec<P>,
+}
+
+impl Schedule {
+    /// Whether every item runs on the calling thread. Such a schedule reads
+    /// no clock, so it runs where the target has none.
+    #[must_use]
+    pub fn runs_serially(self) -> bool {
+        self.workers < 2
+    }
+
+    /// Runs each item below `count` once and returns the results in item
+    /// order.
+    ///
+    /// Items run through `serial` on the calling thread for the serial span.
+    /// When more than one worker would remain, `start` then runs on the
+    /// calling thread; given `Some(shared)`, the remaining items run through
+    /// `parallel` with `shared` on the calling thread and on up to
+    /// `workers - 1` idle threads of the process's worker pool, and given
+    /// `None`, through `serial` on the calling thread.
+    pub fn ordered<S: Sync, R, P: Send>(
+        self,
+        count: usize,
+        mut serial: impl FnMut(usize) -> R,
+        start: impl FnOnce() -> Option<S>,
+        parallel: impl Fn(&S, usize) -> P + Sync,
+    ) -> Ordered<R, P> {
+        if self.runs_serially() {
+            return Ordered {
+                serial: (0..count).map(serial).collect(),
+                parallel: Vec::new(),
+            };
+        }
+        let started = Instant::now();
+        let mut done = Vec::with_capacity(count);
+        while done.len() < count && started.elapsed() < self.serial_span {
+            done.push(serial(done.len()));
+        }
+        let first = done.len();
+        let workers = self.workers.min(count - first);
+        let Some(shared) = (workers > 1).then(start).flatten() else {
+            done.extend((first..count).map(serial));
+            return Ordered {
+                serial: done,
+                parallel: Vec::new(),
+            };
+        };
+        let next = AtomicUsize::new(first);
+        let ran = Mutex::new(Vec::new());
+        let work = || {
+            let mut local = Vec::new();
+            loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                if at >= count {
+                    break;
+                }
+                local.push((at, parallel(&shared, at)));
+            }
+            ran.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .append(&mut local);
+        };
+        WorkerPool::global().join(workers - 1, &work, work);
+        let mut slots: Vec<Option<P>> = std::iter::repeat_with(|| None)
+            .take(count - first)
+            .collect();
+        for (at, result) in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            slots[at - first] = Some(result);
+        }
+        Ordered {
+            serial: done,
+            parallel: slots.into_iter().flatten().collect(),
+        }
+    }
+}
+
+/// The stack of a worker thread: that of a main thread, so that a worker
+/// runs what the calling thread runs.
+pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
+
+/// Bounds on the results [`stream`] holds before its consumer takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Most items produced or in production past the one the consumer takes
+    /// next.
+    pub items: usize,
+    /// Most weight of the results waiting for the consumer. A worker claims
+    /// no further item while the waiting results weigh this much.
+    pub weight: usize,
+}
+
+/// Stops the workers of a [`stream`] when its consumer returns or unwinds.
+struct StopStream<'a, T> {
+    state: &'a Mutex<StreamState<T>>,
+    claimable: &'a Condvar,
+}
+
+impl<T> Drop for StopStream<'_, T> {
+    fn drop(&mut self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop = true;
+        self.claimable.notify_all();
+    }
+}
+
+struct StreamState<T> {
+    next_claim: usize,
+    next_consume: usize,
+    waiting: std::collections::BTreeMap<usize, std::thread::Result<(T, usize)>>,
+    weight: usize,
+    stop: bool,
+    /// Workers waiting for an item they may claim.
+    blocked: usize,
+    /// Whether the consumer waits for item `next_consume`.
+    consumer_waits: bool,
+}
+
+/// Runs `produce` for each item below `count` on up to `workers` threads
+/// and passes each result to `consume` on the calling thread, in item order.
+///
+/// Workers claim items in order and stay within `window` of the item the
+/// consumer takes next, so the results held at once are bounded by `window`
+/// and not by `count`. `weigh` states the weight of one result. Where no
+/// worker has claimed the item the consumer takes next, the calling thread
+/// produces it. A `consume` that returns `false` stops the stream: no item
+/// past it is produced or consumed. A panic in `produce` resumes on the
+/// calling thread when the consumer reaches its item.
+pub fn stream<T: Send>(
+    count: usize,
+    workers: usize,
+    window: Window,
+    produce: impl Fn(usize) -> T + Sync,
+    weigh: impl Fn(&T) -> usize + Sync,
+    mut consume: impl FnMut(usize, T) -> bool,
+) {
+    let workers = workers.min(count);
+    if workers <= 1 {
+        for at in 0..count {
+            if !consume(at, produce(at)) {
+                return;
+            }
+        }
+        return;
+    }
+    let ahead = window.items.max(1);
+    let state = Mutex::new(StreamState {
+        next_claim: 0,
+        next_consume: 0,
+        waiting: std::collections::BTreeMap::new(),
+        weight: 0,
+        stop: false,
+        blocked: 0,
+        consumer_waits: false,
+    });
+    let claimable = Condvar::new();
+    let produced = Condvar::new();
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    let produce_at = |at| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let value = produce(at);
+            let weight = weigh(&value);
+            (value, weight)
+        }))
+    };
+    let claims = |guard: &StreamState<T>| {
+        let at = guard.next_claim;
+        at < guard.next_consume + ahead
+            && (guard.weight < window.weight || at == guard.next_consume)
+    };
+    let work = || loop {
+        let at = {
+            let mut guard = lock();
+            loop {
+                if guard.stop || guard.next_claim >= count {
+                    return;
+                }
+                if claims(&guard) {
+                    let at = guard.next_claim;
+                    guard.next_claim += 1;
+                    if guard.blocked > 0 && guard.next_claim < count && claims(&guard) {
+                        claimable.notify_one();
+                    }
+                    break at;
+                }
+                guard.blocked += 1;
+                guard = claimable
+                    .wait(guard)
+                    .unwrap_or_else(PoisonError::into_inner);
+                guard.blocked -= 1;
+            }
+        };
+        let result = produce_at(at);
+        let mut guard = lock();
+        if let Ok((_, weight)) = &result {
+            guard.weight += *weight;
+        }
+        guard.waiting.insert(at, result);
+        if guard.consumer_waits && at == guard.next_consume {
+            produced.notify_one();
+        }
+    };
+    WorkerPool::global().join(workers, &work, || {
+        let _stop = StopStream {
+            state: &state,
+            claimable: &claimable,
+        };
+        for at in 0..count {
+            let result = {
+                let mut guard = lock();
+                loop {
+                    if let Some(result) = guard.waiting.remove(&at) {
+                        if let Ok((_, weight)) = &result {
+                            guard.weight -= *weight;
+                        }
+                        guard.next_consume = at + 1;
+                        if guard.blocked > 0 {
+                            claimable.notify_one();
+                        }
+                        break result;
+                    }
+                    if guard.next_claim == at {
+                        guard.next_claim += 1;
+                        guard.next_consume = at + 1;
+                        if guard.blocked > 0 {
+                            claimable.notify_one();
+                        }
+                        drop(guard);
+                        break produce_at(at);
+                    }
+                    guard.consumer_waits = true;
+                    guard = produced.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                    guard.consumer_waits = false;
+                }
+            };
+            match result {
+                Ok((value, _)) => {
+                    if !consume(at, value) {
+                        break;
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_items_after_the_serial_span_run_in_parallel_in_order() {
+        let schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        let mut starts = 0;
+        let ordered = schedule.ordered(
+            64,
+            |at| at,
+            || {
+                starts += 1;
+                Some(())
+            },
+            |(), at| at,
+        );
+        assert!(ordered.serial.is_empty());
+        assert_eq!(starts, 1);
+        assert_eq!(ordered.parallel, (0..64).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn only_a_schedule_of_fewer_than_two_workers_runs_serially() {
+        let with = |workers| Schedule {
+            serial_span: SERIAL_SPAN,
+            workers,
+        };
+        assert!(with(0).runs_serially());
+        assert!(with(1).runs_serially());
+        assert!(!with(2).runs_serially());
+    }
+
+    #[test]
+    fn one_worker_or_a_refused_start_runs_every_item_on_the_calling_thread() {
+        let one = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 1,
+        };
+        let ordered = one.ordered(
+            8,
+            |at| at,
+            || -> Option<()> { panic!("no workers") },
+            |(), at| at,
+        );
+        assert_eq!(ordered.serial, (0..8).collect::<Vec<_>>());
+        let refused = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        let ordered = refused.ordered(8, |at| at, || None::<()>, |(), at| at);
+        assert_eq!(ordered.serial, (0..8).collect::<Vec<_>>());
+        assert!(ordered.parallel.is_empty());
+    }
+
+    #[test]
+    fn a_stream_consumes_every_result_in_item_order_within_its_window() {
+        use std::sync::atomic::AtomicUsize;
+        let produced = AtomicUsize::new(0);
+        let mut seen = Vec::new();
+        let mut held_most = 0;
+        stream(
+            200,
+            4,
+            Window {
+                items: 6,
+                weight: usize::MAX,
+            },
+            |at| {
+                produced.fetch_add(1, Ordering::SeqCst);
+                at * 3
+            },
+            |_| 1,
+            |at, value| {
+                held_most = held_most.max(produced.load(Ordering::SeqCst) - (at + 1));
+                seen.push(value);
+                true
+            },
+        );
+        assert_eq!(seen, (0..200).map(|at| at * 3).collect::<Vec<_>>());
+        assert!(held_most <= 6, "{held_most} items were produced ahead");
+    }
+
+    #[test]
+    fn a_stream_held_back_by_weight_consumes_every_result_in_order() {
+        for workers in [2, 3, 8, 16] {
+            let mut seen = Vec::new();
+            stream(
+                2000,
+                workers,
+                Window {
+                    items: 5,
+                    weight: 4,
+                },
+                |at| {
+                    if at % 7 == 0 {
+                        std::thread::yield_now();
+                    }
+                    at
+                },
+                |at| 1 + at % 3,
+                |at, value| {
+                    assert_eq!(at, value);
+                    seen.push(value);
+                    true
+                },
+            );
+            assert_eq!(seen, (0..2000).collect::<Vec<_>>(), "{workers} workers");
+        }
+    }
+
+    #[test]
+    fn a_consumer_that_declines_stops_the_stream() {
+        let mut seen = Vec::new();
+        stream(
+            1000,
+            8,
+            Window {
+                items: 16,
+                weight: 4,
+            },
+            |at| at,
+            |_| 1,
+            |at, value| {
+                seen.push(value);
+                at < 9
+            },
+        );
+        assert_eq!(seen, (0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "item 5")]
+    fn a_panic_in_production_reaches_the_caller() {
+        stream(
+            64,
+            4,
+            Window {
+                items: 8,
+                weight: usize::MAX,
+            },
+            |at| assert!(at != 5, "item {at}"),
+            |()| 0,
+            |_, ()| true,
+        );
+    }
+}
