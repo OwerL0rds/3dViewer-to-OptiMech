@@ -39,3 +39,64 @@ pub fn ipt_to_step(input: &[u8]) -> Result<Vec<u8>, JsValue> {
         .map_err(|error| JsValue::from_str(&format!("Не удалось записать STEP: {error:?}")))?;
     Ok(out)
 }
+
+/// Размещения деталей внутри сборки (.iam) в виде JSON.
+///
+/// Возвращает `{"occurrences":[{id,prototype,transform}], "products":[{id,kind,source_name,label,storage}]}`.
+/// Вхождение ссылается на определение через `prototype`; определение, которое
+/// хранится в отдельном файле, имеет `storage.kind == "file"` или `"external"`
+/// с путём к файлу детали.
+#[wasm_bindgen]
+pub fn inventor_placements(input: &[u8]) -> Result<String, JsValue> {
+    let mut reader = Cursor::new(input);
+    let decoded = InventorCodec
+        .decode(&mut reader, &DecodeOptions::default())
+        .map_err(|error| JsValue::from_str(&format!("Не удалось прочитать файл: {error:?}")))?;
+    let (ir, _report, _fidelity) = decoded.into_parts();
+    let json = ir
+        .to_canonical_json()
+        .map_err(|error| JsValue::from_str(&format!("Не удалось разобрать структуру: {error:?}")))?;
+    let value: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|error| JsValue::from_str(&format!("Не удалось разобрать структуру: {error}")))?;
+    let mut occurrences = Vec::new();
+    let mut products = Vec::new();
+    collect_placements(&value, &mut occurrences, &mut products);
+    Ok(serde_json::json!({ "occurrences": occurrences, "products": products }).to_string())
+}
+
+fn collect_placements(
+    value: &serde_json::Value,
+    occurrences: &mut Vec<serde_json::Value>,
+    products: &mut Vec<serde_json::Value>,
+) {
+    use serde_json::{json, Value};
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("prototype") {
+                occurrences.push(json!({
+                    "id": map.get("id").cloned().unwrap_or(Value::Null),
+                    "prototype": map["prototype"],
+                    "transform": map.get("transform").cloned().unwrap_or(Value::Null),
+                }));
+            }
+            if map.contains_key("storage") && map.contains_key("id") {
+                products.push(json!({
+                    "id": map["id"],
+                    "kind": map.get("kind").cloned().unwrap_or(Value::Null),
+                    "source_name": map.get("source_name").cloned().unwrap_or(Value::Null),
+                    "label": map.get("label").cloned().unwrap_or(Value::Null),
+                    "storage": map["storage"],
+                }));
+            }
+            for child in map.values() {
+                collect_placements(child, occurrences, products);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_placements(child, occurrences, products);
+            }
+        }
+        _ => {}
+    }
+}
