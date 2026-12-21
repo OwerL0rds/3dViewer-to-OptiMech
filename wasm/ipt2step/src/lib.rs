@@ -11,6 +11,12 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use wasm_bindgen::prelude::*;
 
+/// Выполняется при загрузке модуля: паники Rust выводятся в консоль с текстом.
+#[wasm_bindgen(start)]
+pub fn start() {
+    console_error_panic_hook::set_once();
+}
+
 /// Переводит содержимое файла .ipt или .iam в текст STEP (AP214).
 ///
 /// Возвращает байты файла STEP (ISO 10303-21). При ошибке — строку с описанием.
