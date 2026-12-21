@@ -1,0 +1,23 @@
+[package]
+name = "ipt2step"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Открытый декодер Autodesk Inventor (Apache-2.0), версия зафиксирована.
+cadmpeg-codec-inventor = "=0.7.9"
+cadmpeg-codec-step = "=0.7.9"
+cadmpeg-ir = "=0.7.9"
+wasm-bindgen = "=0.2.130"
+# Генератор случайных чисел для браузера (нужен транзитивной зависимости zip).
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

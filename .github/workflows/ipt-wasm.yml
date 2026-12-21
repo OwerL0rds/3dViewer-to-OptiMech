@@ -1,0 +1,53 @@
+name: Build IPT to STEP (WebAssembly)
+
+# Собирает браузерный модуль ipt2step (.ipt/.iam → STEP) и сохраняет его
+# как артефакт. Файлы пользователей сюда не попадают.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ipt-decoder]
+    paths:
+      - 'wasm/**'
+      - '.github/workflows/ipt-wasm.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (stable) с целью wasm32
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Кэш cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm/ipt2step
+
+      - name: wasm-bindgen-cli 0.2.130
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Сборка модуля
+        working-directory: wasm/ipt2step
+        run: cargo build --release --target wasm32-unknown-unknown
+
+      - name: Генерация JS-обвязки
+        working-directory: wasm/ipt2step
+        run: |
+          wasm-bindgen --target web --out-dir out --out-name ipt2step \
+            target/wasm32-unknown-unknown/release/ipt2step.wasm
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipt2step-web
+          path: wasm/ipt2step/out/
+          retention-days: 14
