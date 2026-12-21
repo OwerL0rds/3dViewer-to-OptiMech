@@ -28,4 +28,4 @@ strip = true
 # в том же потоке (у wasm32-unknown-unknown нет std::thread). Единственное отличие
 # от 0.7.9 — строка в src/digest_stream.rs, помеченная комментарием ipt2step.
 [patch.crates-io]
-cadmpeg-core = { path = "vendor/cadmpeg-core" }
+cadmpeg-core = { path = "../vendor/cadmpeg-core" }
