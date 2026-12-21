@@ -108,6 +108,11 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Геометрия читается прямо в браузере (открытый декодер cadmpeg), файл никуда не отправляется. Часть деталей с нестандартными поверхностями может быть неполной.',
     },
     {
+        ext: 'idw', label: 'Inventor Drawing', kind: 'ole', category: 'Чертежи',
+        engine: 'встроенное превью (OLE)', status: 'warn',
+        hint: 'IDW: показано встроенное превью листа (небольшая картинка). Геометрия листа не читается. В Inventor: Файл → Экспорт → PDF или DWG.',
+    },
+    {
         ext: 'iam', label: 'Inventor Assembly', kind: 'inventor', category: '3D-модели',
         engine: 'cadmpeg (WebAssembly) → STEP → OpenCascade', status: 'ok',
         hint: 'Геометрия читается прямо в браузере (открытый декодер cadmpeg), файл никуда не отправляется. Часть деталей с нестандартными поверхностями может быть неполной.',
