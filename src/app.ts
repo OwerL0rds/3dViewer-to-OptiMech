@@ -13,7 +13,7 @@ import { dwfxToSvg } from './converters/dwfx';
 import { extractOleThumbnail } from './converters/oleThumb';
 import { extractEmbeddedImages, pickLargestDecodable } from './converters/preview';
 import { OpenError } from './lib/openError';
-import { convertInventorLocally } from './lib/ipt2step';
+import { convertAssemblyParts, convertInventorLocally, fileKey, readAssemblyPlan } from './lib/ipt2step';
 import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
@@ -446,7 +446,8 @@ export class App {
                 );
             }
             case 'inventor': {
-                // Перевод .ipt/.iam в STEP выполняется в браузере, файл никуда не уходит
+                // Перевод .ipt/.iam выполняется в браузере, файл никуда не уходит
+                if (entry.ext === 'iam') return this.openAssembly(entry, host, token, onStatus);
                 const step = await convertInventorLocally(entry.file, onStatus);
                 if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
                 return Model3DViewer.create(host, {
@@ -497,6 +498,55 @@ export class App {
         const url = URL.createObjectURL(blob);
         this.objectUrls.add(url);
         return url;
+    }
+
+    /** Сборка .iam: детали берутся из загруженных файлов по именам из сборки. */
+    private async openAssembly(
+        entry: FileEntry,
+        host: HTMLElement,
+        token: number,
+        onStatus: (text: string, progress?: number) => void,
+    ): Promise<ViewerHandle> {
+        onStatus('Чтение состава сборки…', 1);
+        const plan = await readAssemblyPlan(entry.file);
+        if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
+
+        const needed = new Map<string, string>();
+        for (const placement of plan.placements) needed.set(fileKey(placement.file), placement.file);
+        const loaded = new Map(this.files.filter((f) => f.ext === 'ipt').map((f) => [fileKey(f.name), f]));
+        const missing = [...needed.entries()].filter(([key]) => !loaded.has(key)).map(([, name]) => name);
+        if (missing.length) {
+            throw new OpenError(
+                'В сборке не хватает деталей',
+                `Загрузите эти файлы в список (перетащите в окно) и откройте сборку снова: ${missing.join(', ')}`,
+            );
+        }
+
+        const partInputs: { name: string; bytes: Uint8Array }[] = [];
+        for (const [key, name] of needed) {
+            const file = loaded.get(key);
+            if (!file) continue;
+            partInputs.push({ name, bytes: new Uint8Array(await file.file.arrayBuffer()) });
+        }
+        const steps = await convertAssemblyParts(partInputs, onStatus);
+        if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
+
+        const parts = plan.placements.map((placement) => {
+            const step = steps.get(needed.get(fileKey(placement.file)) ?? placement.file);
+            if (!step) throw new OpenError('Деталь не переведена', placement.file);
+            return {
+                name: placement.file.replace(/\.[^.]+$/, ''),
+                data: step.buffer.slice(step.byteOffset, step.byteOffset + step.byteLength) as ArrayBuffer,
+                matrix: placement.matrix,
+            };
+        });
+        return Model3DViewer.create(host, {
+            data: new ArrayBuffer(0),
+            ext: 'assembly',
+            fileName: entry.name,
+            onStatus,
+            parts,
+        });
     }
 
     private teardownViewer(): void {

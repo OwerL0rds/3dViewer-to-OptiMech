@@ -8,11 +8,22 @@ import { loadOcct, loadRhino, loadWebIfc, type RhinoMesh } from '../lib/wasm';
 import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
 import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
 
+export interface AssemblyPartInput {
+    /** Имя детали из сборки. */
+    name: string;
+    /** STEP-файл детали (в собственных координатах). */
+    data: ArrayBuffer;
+    /** Положение детали в сборке: 4×4 по столбцам; null — без смещения. */
+    matrix: number[] | null;
+}
+
 export interface ModelOpenOptions {
     data: ArrayBuffer;
     ext: string;
     fileName: string;
     onStatus(text: string, progress?: number): void;
+    /** Для сборки: набор деталей с положением (ext === 'assembly'). */
+    parts?: AssemblyPartInput[];
 }
 
 const DEFAULT_MODEL_COLOR = 0xaebccb;
@@ -127,7 +138,7 @@ export class Model3DViewer implements ViewerHandle {
     }
 
     /* ------------------------------------------------------------- загрузка */
-    private async load({ data, ext, onStatus }: ModelOpenOptions): Promise<void> {
+    private async load({ data, ext, onStatus, parts }: ModelOpenOptions): Promise<void> {
         const started = performance.now();
         onStatus('Разбор модели…');
 
@@ -174,11 +185,14 @@ export class Model3DViewer implements ViewerHandle {
             case 'brep':
                 object = await this.parseCad(data, ext, onStatus);
                 break;
+            case 'assembly':
+                object = await this.parseAssembly(parts ?? [], onStatus);
+                break;
             default:
                 throw new Error(`Формат .${ext} не поддерживается 3D-просмотрщиком`);
         }
 
-        this.formatLabel = ext.toUpperCase();
+        this.formatLabel = ext === 'assembly' ? 'IAM' : ext.toUpperCase();
         this.root.add(object);
         this.root.updateMatrixWorld(true);
 
@@ -400,8 +414,45 @@ export class Model3DViewer implements ViewerHandle {
             throw new Error('OpenCascade не смог прочитать файл: возможно, он повреждён или содержит только поверхности без тел');
         }
 
+        const group = this.meshesToGroup(result.meshes);
+        const named = result.meshes.map((m, i) => m.name || `Деталь ${i + 1}`);
+        this.partNames.push(...named);
+        return group;
+    }
+
+    /** Сборка: каждая деталь переводится один раз, экземпляры ставятся по матрице. */
+    private async parseAssembly(parts: AssemblyPartInput[], onStatus: (text: string, progress?: number) => void): Promise<THREE.Object3D> {
+        const occt = await loadOcct(onStatus);
+        const params = { linearUnit: 'millimeter', linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.0008, angularDeflection: 0.35 };
+        const templates = new Map<string, THREE.Group>();
+        const root = new THREE.Group();
+        const total = parts.length;
+        parts.forEach((part, index) => {
+            let template = templates.get(part.name);
+            if (!template) {
+                onStatus(`Триангуляция: ${part.name} (${index + 1} из ${total})`, Math.round(((index + 1) / total) * 100));
+                const result = occt.ReadStepFile(new Uint8Array(part.data), params);
+                if (!result?.success || !result.meshes?.length) {
+                    throw new Error(`OpenCascade не смог прочитать деталь «${part.name}»`);
+                }
+                template = this.meshesToGroup(result.meshes);
+                templates.set(part.name, template);
+            }
+            const instance = template.clone(true);
+            instance.name = part.name;
+            this.partNames.push(part.name);
+            if (part.matrix) {
+                instance.matrixAutoUpdate = false;
+                instance.matrix.fromArray(part.matrix);
+            }
+            root.add(instance);
+        });
+        return root;
+    }
+
+    private meshesToGroup(meshes: Array<{ attributes: { position: { array: ArrayLike<number> }; normal?: { array: ArrayLike<number> } }; index?: { array?: ArrayLike<number> }; color?: number[]; name?: string }>): THREE.Group {
         const group = new THREE.Group();
-        result.meshes.forEach((mesh, index) => {
+        meshes.forEach((mesh, index) => {
             const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3));
             if (mesh.attributes.normal) {
@@ -421,8 +472,6 @@ export class Model3DViewer implements ViewerHandle {
             part.name = mesh.name || `Деталь ${index + 1}`;
             group.add(part);
         });
-        const named = result.meshes.map((m, i) => m.name || `Деталь ${i + 1}`);
-        this.partNames.push(...named);
         return group;
     }
 
