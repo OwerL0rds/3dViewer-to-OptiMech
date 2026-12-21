@@ -5,7 +5,8 @@
 import './styles.css';
 import { FILE_ACCEPT, FORMATS, formatOf, extOf, sniffFormat, type FormatSpec } from './formats';
 import { formatBytes, formatNumber, readHead } from './lib/utils';
-import { dwgToDxf } from './lib/wasm';
+import { dwgToDxf, loadOcct } from './lib/wasm';
+import { projectIdwFromMeshes, referencedParts } from './converters/idwProjection';
 import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
@@ -412,8 +413,13 @@ export class App {
                 return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
             }
             case 'ole': {
-                onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
+                // чертёж .idw: если рядом загружена связанная деталь — строим виды автоматически
+                if (entry.ext === 'idw') {
+                    const part = this.findLinkedPart(buffer);
+                    if (part) return this.openDrawingProjection(entry, part, host, token, onStatus);
+                }
+                onStatus('Поиск встроенного превью…');
                 // 1) стандартная миниатюра в свойствах файла; 2) запасной вариант — любая
                 // встроенная PNG/JPEG/BMP, которую браузер способен декодировать
                 const thumb = extractOleThumbnail(buffer);
@@ -504,6 +510,47 @@ export class App {
     }
 
     /** Сборка .iam: детали берутся из загруженных файлов по именам из сборки. */
+    /** Деталь, на которую ссылается чертёж, среди уже загруженных файлов. */
+    private findLinkedPart(buffer: ArrayBuffer): FileEntry | null {
+        const refs = referencedParts(buffer).map((r) => fileKey(r));
+        return this.files.find((f) => f.ext === 'ipt' && refs.includes(fileKey(f.name))) ?? null;
+    }
+
+    private async openDrawingProjection(
+        entry: FileEntry,
+        part: FileEntry,
+        host: HTMLElement,
+        token: number,
+        onStatus: (text: string) => void,
+    ): Promise<ViewerHandle> {
+        onStatus(`Перевод связанной детали «${part.name}»…`);
+        const step = await convertInventorLocally(part.file, onStatus);
+        if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
+        const occt = await loadOcct(onStatus);
+        onStatus('Построение видов чертежа…');
+        const result = occt.ReadStepFile(step, {
+            linearUnit: 'millimeter',
+            linearDeflectionType: 'bounding_box_ratio',
+            linearDeflection: 0.0008,
+            angularDeflection: 0.35,
+        });
+        if (!result?.success || !result.meshes?.length) {
+            throw new OpenError('Не удалось построить виды', `Деталь «${part.name}» не дала геометрии.`);
+        }
+        const projection = projectIdwFromMeshes(result.meshes, entry.name.replace(/\.[^.]+$/, ''));
+        const url = this.objectUrl(new Blob([projection.dxf], { type: 'text/plain;charset=utf-8' }));
+        return Dxf2DViewer.open(host, {
+            url,
+            onStatus,
+            extraMeta: [
+                { label: 'Чертёж', value: 'IDW → виды детали' },
+                { label: 'Деталь', value: part.name },
+                { label: 'Габариты, мм', value: `${projection.width.toFixed(1)} × ${projection.depth.toFixed(1)} × ${projection.height.toFixed(1)}`, mono: true },
+                { label: 'Рёбер', value: String(projection.edges), mono: true },
+            ],
+        });
+    }
+
     private async openAssembly(
         entry: FileEntry,
         host: HTMLElement,

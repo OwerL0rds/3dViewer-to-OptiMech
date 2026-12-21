@@ -121,7 +121,7 @@ export class DxfWriter {
         put(0, 'ENDSEC');
         put(0, 'SECTION');
         put(2, 'ENTITIES');
-        out.push(...this.body);
+        for (const line of this.body) out.push(line); // без spread: большие чертежи не должны переполнять стек
         put(0, 'ENDSEC');
         put(0, 'EOF');
         return out.join('\n') + '\n';
