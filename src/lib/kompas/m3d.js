@@ -323,6 +323,79 @@ function findRotations(d, from = 0) {
  * (bare name + full path, UTF-16) followed by one placement record per component, ~614 bytes apart.
  * Assumes one component per referenced file, in table order (not verifiable without the original KOMPAS).
  */
+/**
+ * Layout of a legacy assembly: referenced files (with instance counts from names like "… 2шт")
+ * and the placement records in file order. Records are matched to instances by geometry (see matchLegacyInstances).
+ */
+function parseLegacyLayout(d) {
+  const names = findNames(d), types = [];
+  for (const n of names) {
+    if (!/[\\/]/.test(n.text)) continue;
+    const base = n.text.split(/[\\/]/).pop();
+    if (types.some(t => t.file === base)) continue;
+    const m = base.match(/(\d+)\s*шт/i);
+    types.push({ file: base, count: m ? parseInt(m[1], 10) : 1 });
+  }
+  const need = types.reduce((a, t) => a + t.count, 0);
+  if (!types.length || !names.length) return { types: [], records: [], need: 0 };
+  const last = names[names.length - 1].at;
+  const records = findRotations(d, last).filter(r => Math.abs(r.t[0]) < 1e5).slice(0, need)
+    .map(r => ({ R: r.R, t: r.t }));
+  return { types, records, need };
+}
+
+/**
+ * Assign placement records to part instances. Each instance is tried at each record; the best
+ * assignment is the one where the placed parts touch each other the most (sum of nearest-neighbour gaps).
+ * pointSets[k] = positions (flat xyz, local) of type k; slots[s] = type of instance s.
+ * Returns assign[s] = record index. Exhaustive: intended for small assemblies (≤ 9 instances).
+ */
+export function matchLegacyInstances(pointSets, records, slots) {
+  const V = (x, y, z) => [-y, -x, -z];
+  const boxOf = (pts, R, t) => {
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i], y = pts[i + 1], z = pts[i + 2];
+      const q = [0, 1, 2].map(c => R[c] * x + R[3 + c] * y + R[6 + c] * z + t[c]);   // transpose = true
+      const v = V(q[0], q[1], q[2]);
+      for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], v[j]); mx[j] = Math.max(mx[j], v[j]); }
+    }
+    return { mn, mx };
+  };
+  const gap = (a, b) => {
+    let sum = 0;
+    for (let j = 0; j < 3; j++) {
+      const g = Math.max(0, Math.max(a.mn[j], b.mn[j]) - Math.min(a.mx[j], b.mx[j]));
+      sum += g * g;
+    }
+    return Math.sqrt(sum);
+  };
+  const table = records.map(r => pointSets.map(pts => boxOf(pts, r.R, r.t)));
+  const n = slots.length;
+  let best = null;
+  const perm = new Array(n), used = new Array(n).fill(false);
+  const score = (assign) => {
+    const bx = assign.map((r, s) => table[r][slots[s]]);
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      let m = Infinity;
+      for (let j = 0; j < n; j++) if (j !== i) m = Math.min(m, gap(bx[i], bx[j]));
+      total += m;
+    }
+    return total;
+  };
+  const search = (s) => {
+    if (s === n) {
+      const sc = score(perm);
+      if (!best || sc < best.sc - 1e-9) best = { sc, assign: perm.slice() };
+      return;
+    }
+    for (let r = 0; r < n; r++) if (!used[r]) { used[r] = true; perm[s] = r; search(s + 1); used[r] = false; }
+  };
+  search(0);
+  return best ? best.assign : null;
+}
+
 function parseLegacyAssembly(d) {
   const names = findNames(d), files = [];
   for (const n of names) {
@@ -344,7 +417,7 @@ function parseLegacyAssembly(d) {
 
 export function parseAssembly(arrayBuffer) {
   const { legacy, meta, chunks } = openContainer(arrayBuffer);
-  if (legacy) return { meta, components: parseLegacyAssembly(chunks[0]), legacy: true };
+  if (legacy) return { meta, components: parseLegacyAssembly(chunks[0]), legacy: true, layout: parseLegacyLayout(chunks[0]) };
   const components = [];
   chunks.forEach((c, chunk) => {
     const names = findNames(c);
@@ -379,6 +452,31 @@ export function placeMesh(positions, R, t, transpose = true) {
  */
 export async function loadAssembly(arrayBuffer, resolve, { transpose = true } = {}) {
   const asm = parseAssembly(arrayBuffer);
+  if (asm.legacy && asm.layout && asm.layout.need > 0 && asm.layout.need <= 9 &&
+      asm.layout.records.length === asm.layout.need) {
+    const { types, records } = asm.layout;
+    const pointSets = [];
+    let complete = true;
+    for (const t of types) {
+      const buf = await resolve(t.file);
+      if (!buf) { complete = false; break; }
+      const m = parseM3D(buf);
+      const all = [];
+      for (const p of m.parts) for (let i = 0; i < p.positions.length; i++) all.push(p.positions[i]);
+      pointSets.push(all);
+    }
+    if (complete) {
+      const slots = [];
+      types.forEach((t, k) => { for (let i = 0; i < t.count; i++) slots.push(k); });
+      const assign = matchLegacyInstances(pointSets, records, slots);
+      if (assign) {
+        asm.components = slots.map((k, s) => ({
+          file: types[k].file, path: types[k].file,
+          rotation: records[assign[s]].R, translation: records[assign[s]].t, chunk: 0,
+        }));
+      }
+    }
+  }
   const cache = new Map(), parts = [], missing = [];
   for (const comp of asm.components) {
     if (!cache.has(comp.file)) {
