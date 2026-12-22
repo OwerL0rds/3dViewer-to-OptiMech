@@ -6,6 +6,8 @@ import './styles.css';
 import { FILE_ACCEPT, FORMATS, formatOf, extOf, sniffFormat, type FormatSpec } from './formats';
 import { formatBytes, formatNumber, readHead } from './lib/utils';
 import { dwgToDxf } from './lib/wasm';
+import { parseM3D, loadAssembly } from './lib/kompas/m3d';
+import { partsToStl } from './converters/kompasToStl';
 import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
@@ -504,6 +506,36 @@ export class App {
                     data: step.buffer.slice(step.byteOffset, step.byteOffset + step.byteLength) as ArrayBuffer,
                     ext: 'step',
                     fileName: entry.name.replace(/\.[^.]+$/, '.step'),
+                    onStatus,
+                });
+            }
+            case 'kompas': {
+                onStatus('Чтение КОМПАС-3D…');
+                const buffer = await entry.file.arrayBuffer();
+                let parts;
+                let missing: string[] = [];
+                if (entry.ext === 'a3d') {
+                    // детали сборки берём из уже загруженных файлов по имени
+                    const resolve = async (name: string): Promise<ArrayBuffer | null> => {
+                        const found = this.files.find((f) => fileKey(f.name) === fileKey(name));
+                        return found ? found.file.arrayBuffer() : null;
+                    };
+                    const asm = await loadAssembly(buffer, resolve);
+                    parts = asm.parts;
+                    missing = asm.missing;
+                } else {
+                    parts = parseM3D(buffer).parts;
+                }
+                if (token !== this.openToken) throw new OpenError('Открытие отменено', '');
+                if (!parts.length) {
+                    throw new OpenError('В файле нет геометрии', `Не удалось найти тела в «${entry.name}».`);
+                }
+                const stl = partsToStl(parts);
+                if (missing.length) onStatus(`Не загружены детали: ${missing.join(', ')}`);
+                return Model3DViewer.create(host, {
+                    data: stl,
+                    ext: 'stl',
+                    fileName: entry.name.replace(/\.[^.]+$/, '.stl'),
                     onStatus,
                 });
             }

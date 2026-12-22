@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'inventor' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -118,14 +118,14 @@ export const FORMATS: FormatSpec[] = [
         hint: 'КОМПАС-3D: показано встроенное превью (если есть). Геометрия и надписи не читаются. Сохраните чертёж в PDF или DWG и откройте его здесь.',
     },
     {
-        ext: 'm3d', label: 'КОМПАС-3D модель', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE)', status: 'warn',
-        hint: 'КОМПАС-3D: модель не читается. Экспортируйте её в STEP или STL и откройте экспорт здесь.',
+        ext: 'm3d', label: 'КОМПАС-3D модель', kind: 'kompas', category: '3D-модели',
+        engine: 'читатель КОМПАС (открытый, портирован) → STL', status: 'ok',
+        hint: 'Геометрия детали КОМПАС-3D читается в браузере. Файл никуда не отправляется.',
     },
     {
-        ext: 'a3d', label: 'КОМПАС-3D сборка', kind: 'ole', category: '3D-модели',
-        engine: 'встроенное превью (OLE)', status: 'warn',
-        hint: 'КОМПАС-3D: сборка не читается. Экспортируйте её в STEP или STL и откройте экспорт здесь.',
+        ext: 'a3d', label: 'КОМПАС-3D сборка', kind: 'kompas', category: '3D-модели',
+        engine: 'читатель КОМПАС → STL', status: 'ok',
+        hint: 'Сборка собирается из деталей (.m3d), которые загружены вместе с ней. Если каких-то деталей нет, сайт покажет их список.',
     },
     {
         ext: 'iam', label: 'Inventor Assembly', kind: 'inventor', category: '3D-модели',
