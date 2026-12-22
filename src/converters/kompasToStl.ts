@@ -1,7 +1,13 @@
 /**
  * Геометрия КОМПАС-3D (набор треугольных частей) → бинарный STL в мм.
  * Открываем STL штатным просмотрщиком, поэтому 3D-вид и линейка работают как обычно.
+ *
+ * Просмотрщик считает вертикалью ось Y (сетка лежит в XZ), STL показывается без поворота.
+ * Поэтому оси КОМПАСа переводятся так: X' = -Y, Y' = -X, Z' = -Z. Это собственный поворот
+ * (det = +1), зеркала нет. Толщина плоской крышки (ось X в файле) становится вертикальной,
+ * ручка оказывается сверху. Проверено на «Сборка крышка.a3d» и «Сборка.a3d».
  */
+const toViewer = (x: number, y: number, z: number): [number, number, number] => [-y, -x, -z];
 export interface MeshPart {
     positions: ArrayLike<number>;
     indices: ArrayLike<number>;
@@ -15,8 +21,13 @@ export function partsToStl(parts: MeshPart[]): ArrayBuffer {
     view.setUint32(80, triangles, true);
     let offset = 84;
     for (const p of parts) {
-        const pos = p.positions;
+        const src = p.positions;
         const idx = p.indices;
+        const pos = new Float32Array(src.length);
+        for (let i = 0; i < src.length; i += 3) {
+            const [vx, vy, vz] = toViewer(src[i], src[i + 1], src[i + 2]);
+            pos[i] = vx; pos[i + 1] = vy; pos[i + 2] = vz;
+        }
         for (let t = 0; t + 2 < idx.length; t += 3) {
             const ia = idx[t] * 3;
             const ib = idx[t + 1] * 3;
