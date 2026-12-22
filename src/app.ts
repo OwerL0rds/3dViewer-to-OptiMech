@@ -22,6 +22,52 @@ import { icon } from './ui/icons';
 import type { MetaItem, ToolButton, ViewerHandle } from './viewers/types';
 
 const ASSET = import.meta.env.BASE_URL;
+
+interface ExportTip {
+    title: string;
+    steps: string[];
+    note: string;
+}
+
+/** Инструкция, как получить PDF или DWG из программы, в которой сделан файл. */
+const EXPORT_TIPS: Record<string, ExportTip> = {
+    idw: {
+        title: 'Чертёж Inventor: надписи и размеры на сайте не читаются',
+        steps: [
+            'В Autodesk Inventor откройте этот чертёж (.idw).',
+            'Выберите «Файл» → «Экспорт» → «PDF» (или «DWG»).',
+            'Загрузите полученный файл сюда — надписи, размеры и линейка откроются полностью.',
+        ],
+        note: 'Здесь показано только встроенное превью листа.',
+    },
+    cdw: {
+        title: 'Чертёж КОМПАС-3D: надписи и размеры на сайте не читаются',
+        steps: [
+            'В КОМПАС-3D откройте этот чертёж (.cdw).',
+            'Выберите «Файл» → «Сохранить как…» и формат PDF (или DWG).',
+            'Загрузите полученный файл сюда.',
+        ],
+        note: 'Названия пунктов меню могут немного отличаться в вашей версии КОМПАСа.',
+    },
+    m3d: {
+        title: 'Модель КОМПАС-3D не читается',
+        steps: [
+            'В КОМПАС-3D откройте модель (.m3d).',
+            'Выберите «Файл» → «Сохранить как…» и формат STEP (или STL).',
+            'Загрузите полученный файл сюда — он откроется в 3D.',
+        ],
+        note: 'Названия пунктов меню могут немного отличаться в вашей версии КОМПАСа.',
+    },
+    a3d: {
+        title: 'Сборка КОМПАС-3D не читается',
+        steps: [
+            'В КОМПАС-3D откройте сборку (.a3d).',
+            'Выберите «Файл» → «Сохранить как…» и формат STEP (или STL).',
+            'Загрузите полученный файл сюда — он откроется в 3D.',
+        ],
+        note: 'Названия пунктов меню могут немного отличаться в вашей версии КОМПАСа.',
+    },
+};
 /** В обычной сборке примеры лежат в samples/, в «плоской» — рядом с index.html. */
 const SAMPLES_BASE = import.meta.env.VITE_SAMPLES_BASE ?? 'samples/';
 
@@ -412,6 +458,7 @@ export class App {
                 return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
             }
             case 'ole': {
+                if (EXPORT_TIPS[entry.ext]) this.showExportTip(EXPORT_TIPS[entry.ext]);
                 onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
                 // 1) стандартная миниатюра в свойствах файла; 2) запасной вариант — любая
@@ -579,6 +626,43 @@ export class App {
         this.overlay.classList.remove('error');
         this.progress.hidden = true;
         this.progressBar.style.width = '0%';
+    }
+
+    /** Центральное окно с инструкцией: как получить из CAD-программы PDF или DWG. */
+    private showExportTip(tip: ExportTip): void {
+        document.querySelector('.export-tip')?.remove();
+        const box = document.createElement('div');
+        box.className = 'export-tip';
+        box.style.cssText =
+            'position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,8,14,.72)';
+        const card = document.createElement('div');
+        card.style.cssText =
+            'max-width:460px;margin:16px;padding:22px 24px;border-radius:12px;background:#151d2b;color:#e6edf7;border:1px solid #2c3a52;font:14px/1.5 system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.5)';
+        const title = document.createElement('div');
+        title.textContent = tip.title;
+        title.style.cssText = 'font-size:17px;font-weight:600;margin-bottom:10px';
+        const list = document.createElement('ol');
+        list.style.cssText = 'margin:0 0 12px 18px;padding:0';
+        for (const step of tip.steps) {
+            const li = document.createElement('li');
+            li.textContent = step;
+            li.style.marginBottom = '6px';
+            list.appendChild(li);
+        }
+        const note = document.createElement('div');
+        note.textContent = tip.note;
+        note.style.cssText = 'color:#9fb0c8;font-size:12.5px;margin-bottom:16px';
+        const ok = document.createElement('button');
+        ok.textContent = 'Понятно';
+        ok.style.cssText =
+            'padding:8px 18px;border-radius:8px;border:0;background:#2f7cf6;color:#fff;font-size:14px;cursor:pointer';
+        ok.addEventListener('click', () => box.remove());
+        box.addEventListener('click', (event) => {
+            if (event.target === box) box.remove();
+        });
+        card.append(title, list, note, ok);
+        box.appendChild(card);
+        document.body.appendChild(box);
     }
 
     private showError(title: string, hint: string): void {
