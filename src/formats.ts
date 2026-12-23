@@ -41,9 +41,9 @@ export const FORMATS: FormatSpec[] = [
         hint: 'Векторные страницы DWFx (XPS) открываются в браузере. Встроенные шрифты и растровые заливки могут отображаться неточно. Формат DWF (W2D/W3D) не поддерживается: сохраните из AutoCAD/Design Review как DWFx, PDF или DXF.',
     },
     {
-        ext: 'dft', label: 'Solid Edge Draft', kind: 'ole', category: 'Чертежи',
-        engine: 'встроенное превью (OLE)', status: 'warn',
-        hint: 'DFT: только встроенное превью. Геометрия не читается. В Solid Edge: Файл → Сохранить как → DXF или PDF.',
+        ext: 'dft', label: 'КОМПАС-3D чертёж (DFT)', kind: 'ole', category: 'Чертежи',
+        engine: 'векторы КОМПАС → DXF', status: 'ok',
+        hint: 'DFT КОМПАС-3D: контуры, окружности и дуги читаются, размеры (габариты, Ø, R) добавляются автоматически. Надписи и размеры, нарисованные в КОМПАС, не переносятся.',
     },
     {
         ext: 'dgn', label: 'MicroStation DGN', kind: 'unsupported', category: 'Чертежи', status: 'no',

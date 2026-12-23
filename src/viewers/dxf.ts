@@ -280,7 +280,9 @@ export class Dxf2DViewer implements ViewerHandle {
     fit(): void {
         const bounds = this.viewer.GetBounds();
         if (!bounds) return;
-        this.viewer.FitView(bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, 0.06);
+        // библиотека сдвигает сцену на origin: границы нужно сдвинуть так же
+        const o = this.viewer.GetOrigin();
+        this.viewer.FitView(bounds.minX - o.x, bounds.maxX - o.x, bounds.minY - o.y, bounds.maxY - o.y, 0.06);
     }
 
     resize(): void {

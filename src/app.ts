@@ -8,6 +8,7 @@ import { formatBytes, formatNumber, readHead } from './lib/utils';
 import { dwgToDxf } from './lib/wasm';
 import { parseM3D, loadAssembly, parseAssembly } from './lib/kompas/m3d';
 import { partsToStl } from './converters/kompasToStl';
+import { isKompasDft, kompasDftToDxf } from './converters/kompasDft';
 import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
@@ -460,6 +461,14 @@ export class App {
                 return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
             }
             case 'ole': {
+                if (entry.ext === 'dft') {
+                    const dftBuffer = await entry.file.arrayBuffer();
+                    if (isKompasDft(dftBuffer)) {
+                        onStatus('Разбор чертежа КОМПАС…');
+                        const dxfBlob = kompasDftToDxf(dftBuffer);
+                        return Dxf2DViewer.open(host, { url: this.objectUrl(dxfBlob), onStatus });
+                    }
+                }
                 if (EXPORT_TIPS[entry.ext]) this.showExportTip(EXPORT_TIPS[entry.ext]);
                 onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
@@ -1028,7 +1037,7 @@ export class App {
             seen.add(spec.ext);
             chips.push(el('span', 'chip supported', spec.ext));
         }
-        for (const unsupported of ['dft', 'dwf', 'dgn', 'sldprt', '3dm', 'ifc']) {
+        for (const unsupported of ['dwf', 'dgn', 'sldprt', '3dm', 'ifc']) {
             chips.push(el('span', 'chip pending', unsupported));
         }
         container.append(...chips);
