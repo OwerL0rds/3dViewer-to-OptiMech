@@ -324,8 +324,8 @@ function findRotations(d, from = 0) {
  * Assumes one component per referenced file, in table order (not verifiable without the original KOMPAS).
  */
 /**
- * Layout of a legacy assembly: referenced files (with instance counts from names like "… 2шт")
- * and the placement records in file order. Records are matched to instances by geometry (see matchLegacyInstances).
+ * Layout of a legacy assembly: referenced files (count from names like "… 2шт", otherwise null)
+ * and every placement record of the file. Records are assigned to instances by solveAssembly.
  */
 function parseLegacyLayout(d) {
   const names = findNames(d), types = [];
@@ -334,66 +334,99 @@ function parseLegacyLayout(d) {
     const base = n.text.split(/[\\/]/).pop();
     if (types.some(t => t.file === base)) continue;
     const m = base.match(/(\d+)\s*шт/i);
-    types.push({ file: base, count: m ? parseInt(m[1], 10) : 1 });
+    types.push({ file: base, count: m ? parseInt(m[1], 10) : null });
   }
-  const need = types.reduce((a, t) => a + t.count, 0);
-  if (!types.length || !names.length) return { types: [], records: [], need: 0 };
-  const last = names[names.length - 1].at;
-  const records = findRotations(d, last).filter(r => Math.abs(r.t[0]) < 1e5).slice(0, need)
-    .map(r => ({ R: r.R, t: r.t }));
-  return { types, records, need };
+  if (!types.length) return { types: [], records: [] };
+  const records = findRotations(d, 0).map(r => ({ R: r.R, t: r.t }));
+  return { types, records };
+}
+
+/** World box of a local box under a placement (p\' = Rᵀp + t, R row-major). */
+function placedBox(lo, hi, R, t) {
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+    for (let a = 0; a < 3; a++) {
+      const q = R[a] * x + R[3 + a] * y + R[6 + a] * z + t[a];
+      if (q < mn[a]) mn[a] = q;
+      if (q > mx[a]) mx[a] = q;
+    }
+  }
+  return { mn, mx };
+}
+
+function unionBox(boxes) {
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const b of boxes) for (let a = 0; a < 3; a++) { mn[a] = Math.min(mn[a], b.mn[a]); mx[a] = Math.max(mx[a], b.mx[a]); }
+  return { mn, mx };
+}
+
+const boxVolume = u => (u.mx[0] - u.mn[0]) * (u.mx[1] - u.mn[1]) * (u.mx[2] - u.mn[2]);
+
+/**
+ * Smallest-union-box layout. types: [{ count, lo, hi }] (lo/hi = local bounds of the part),
+ * records: [{ R, t }]. One record per instance; two instances never share a translation.
+ * Branch and bound (the union only grows as parts are added). Returns { volume, assign } or null.
+ */
+function solveLayout(types, records) {
+  const slots = [];
+  types.forEach((ty, k) => { for (let i = 0; i < ty.count; i++) slots.push(k); });
+  const n = slots.length;
+  if (!n || records.length < n) return null;
+  const tab = records.map(r => types.map(ty => placedBox(ty.lo, ty.hi, r.R, r.t)));
+  const keys = records.map(r => r.t.map(v => v.toFixed(1)).join(','));
+  const used = new Array(records.length).fill(false), pick = new Array(n);
+  let best = null;
+  const dfs = (s, boxes) => {
+    const cur = boxVolume(unionBox(boxes));
+    if (best && cur >= best.volume - 1e-6) return;
+    if (s === n) { best = { volume: cur, pick: pick.slice() }; return; }
+    for (let r = 0; r < records.length; r++) {
+      if (used[r]) continue;
+      if (pick.slice(0, s).some(q => keys[q] === keys[r])) continue;
+      used[r] = true; pick[s] = r;
+      dfs(s + 1, boxes.concat([tab[r][slots[s]]]));
+      used[r] = false;
+    }
+  };
+  dfs(0, []);
+  if (!best) return null;
+  return { volume: best.volume, assign: best.pick.map((r, s) => ({ type: slots[s], record: r })) };
+}
+
+/** Two instances mirror each other across the centre of the layout on one axis, and coincide on the other two. */
+function mirrorPair(a, b, centre) {
+  for (let ax = 0; ax < 3; ax++) {
+    const others = [0, 1, 2].filter(v => v !== ax);
+    if (others.every(v => Math.abs(a[v] - b[v]) < 1) && Math.abs(a[ax] + b[ax] - 2 * centre[ax]) < 1) return true;
+  }
+  return false;
 }
 
 /**
- * Assign placement records to part instances. Each instance is tried at each record; the best
- * assignment is the one where the placed parts touch each other the most (sum of nearest-neighbour gaps).
- * pointSets[k] = positions (flat xyz, local) of type k; slots[s] = type of instance s.
- * Returns assign[s] = record index. Exhaustive: intended for small assemblies (≤ 9 instances).
+ * Layout for a legacy assembly. Counts given in names are used as they are. A type without a count
+ * gets 2 instances only if the 2-instance layout has its two instances mirrored about the layout centre
+ * (e.g. a pair of handles around a tube); otherwise 1.
  */
-export function matchLegacyInstances(pointSets, records, slots) {
-  const V = (x, y, z) => [-y, -x, -z];
-  const boxOf = (pts, R, t) => {
-    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < pts.length; i += 3) {
-      const x = pts[i], y = pts[i + 1], z = pts[i + 2];
-      const q = [0, 1, 2].map(c => R[c] * x + R[3 + c] * y + R[6 + c] * z + t[c]);   // transpose = true
-      const v = V(q[0], q[1], q[2]);
-      for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], v[j]); mx[j] = Math.max(mx[j], v[j]); }
-    }
-    return { mn, mx };
-  };
-  const gap = (a, b) => {
-    let sum = 0;
-    for (let j = 0; j < 3; j++) {
-      const g = Math.max(0, Math.max(a.mn[j], b.mn[j]) - Math.min(a.mx[j], b.mx[j]));
-      sum += g * g;
-    }
-    return Math.sqrt(sum);
-  };
-  const table = records.map(r => pointSets.map(pts => boxOf(pts, r.R, r.t)));
-  const n = slots.length;
-  let best = null;
-  const perm = new Array(n), used = new Array(n).fill(false);
-  const score = (assign) => {
-    const bx = assign.map((r, s) => table[r][slots[s]]);
-    let total = 0;
-    for (let i = 0; i < n; i++) {
-      let m = Infinity;
-      for (let j = 0; j < n; j++) if (j !== i) m = Math.min(m, gap(bx[i], bx[j]));
-      total += m;
-    }
-    return total;
-  };
-  const search = (s) => {
-    if (s === n) {
-      const sc = score(perm);
-      if (!best || sc < best.sc - 1e-9) best = { sc, assign: perm.slice() };
-      return;
-    }
-    for (let r = 0; r < n; r++) if (!used[r]) { used[r] = true; perm[s] = r; search(s + 1); used[r] = false; }
-  };
-  search(0);
-  return best ? best.assign : null;
+function solveAssembly(types, records) {
+  const counts = types.map(ty => (ty.count == null ? 1 : ty.count));
+  const withCounts = c => types.map((ty, k) => ({ ...ty, count: c[k] }));
+  let cur = solveLayout(withCounts(counts), records);
+  if (!cur) return null;
+  types.forEach((ty, k) => {
+    if (ty.count != null) return;
+    const c2 = counts.slice(); c2[k] = 2;
+    const sol = solveLayout(withCounts(c2), records);
+    if (!sol) return;
+    const all = sol.assign.map(a => placedBox(types[a.type].lo, types[a.type].hi, records[a.record].R, records[a.record].t));
+    const u = unionBox(all);
+    const centre = [0, 1, 2].map(a => (u.mn[a] + u.mx[a]) / 2);
+    const mine = sol.assign.filter(a => a.type === k).map(a => {
+      const b = placedBox(types[k].lo, types[k].hi, records[a.record].R, records[a.record].t);
+      return [0, 1, 2].map(v => (b.mn[v] + b.mx[v]) / 2);
+    });
+    if (mine.length === 2 && mirrorPair(mine[0], mine[1], centre)) { counts[k] = 2; cur = sol; }
+  });
+  return cur;
 }
 
 function parseLegacyAssembly(d) {
@@ -452,27 +485,26 @@ export function placeMesh(positions, R, t, transpose = true) {
  */
 export async function loadAssembly(arrayBuffer, resolve, { transpose = true } = {}) {
   const asm = parseAssembly(arrayBuffer);
-  if (asm.legacy && asm.layout && asm.layout.need > 0 && asm.layout.need <= 9 &&
-      asm.layout.records.length === asm.layout.need) {
+  if (asm.legacy && asm.layout && asm.layout.types.length && asm.layout.records.length <= 40) {
     const { types, records } = asm.layout;
-    const pointSets = [];
+    const loaded = [];
     let complete = true;
     for (const t of types) {
       const buf = await resolve(t.file);
       if (!buf) { complete = false; break; }
       const m = parseM3D(buf);
-      const all = [];
-      for (const p of m.parts) for (let i = 0; i < p.positions.length; i++) all.push(p.positions[i]);
-      pointSets.push(all);
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const p of m.parts) for (let i = 0; i < p.positions.length; i += 3) for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], p.positions[i + k]); hi[k] = Math.max(hi[k], p.positions[i + k]);
+      }
+      loaded.push({ count: t.count, lo, hi });
     }
-    if (complete) {
-      const slots = [];
-      types.forEach((t, k) => { for (let i = 0; i < t.count; i++) slots.push(k); });
-      const assign = matchLegacyInstances(pointSets, records, slots);
-      if (assign) {
-        asm.components = slots.map((k, s) => ({
-          file: types[k].file, path: types[k].file,
-          rotation: records[assign[s]].R, translation: records[assign[s]].t, chunk: 0,
+    if (complete && loaded.length <= 12) {
+      const sol = solveAssembly(loaded, records);
+      if (sol) {
+        asm.components = sol.assign.map(a => ({
+          file: types[a.type].file, path: types[a.type].file,
+          rotation: records[a.record].R, translation: records[a.record].t, chunk: 0,
         }));
       }
     }
