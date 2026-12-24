@@ -591,6 +591,16 @@ export class App {
                     fileName: entry.name.replace(/\.[^.]+$/, '.stl'),
                     onStatus,
                 });
+                if (entry.ext === 'a3d' && parseAssembly(buffer).legacy) {
+                    const note = document.createElement('div');
+                    note.setAttribute('role', 'note');
+                    note.style.cssText =
+                        'position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(120,53,15,0.95);border:1px solid #f59e0b;color:#fef3c7;padding:10px 16px;border-radius:8px;font-size:13px;z-index:20;max-width:92%;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+                    note.textContent =
+                        'Эта сборка КОМПАС записана в старом формате, и расположение деталей может отображаться неверно. Приносим извинения за неудобство. Для точной сборки откройте файл в КОМПАС-3D.';
+                    host.style.position ||= 'relative';
+                    host.appendChild(note);
+                }
                 return viewer;
             }
             case 'dwfx': {
