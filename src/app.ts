@@ -9,6 +9,7 @@ import { dwgToDxf } from './lib/wasm';
 import { parseM3D, loadAssembly, parseAssembly } from './lib/kompas/m3d';
 import { partsToStl } from './converters/kompasToStl';
 import { isKompasDft, kompasDftToDxf } from './converters/kompasDft';
+import { kompasCdwToDxf } from './converters/kompasCdw';
 import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
 import { tiffToPng } from './converters/tiff';
@@ -484,7 +485,17 @@ export class App {
                 onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
                 if (entry.ext === 'cdw') {
-                    // КОМПАС V15: превью листа лежит как TIFF внутри файла (обычно со смещения 84)
+                    // геометрия: читатель КОМПАС (старый контейнер KF) → DXF с линейкой и вписыванием
+                    try {
+                        onStatus('Разбор чертежа КОМПАС…');
+                        const cdw = kompasCdwToDxf(buffer);
+                        if (cdw.count > 0) {
+                            return Dxf2DViewer.open(host, { url: this.objectUrl(cdw.blob), onStatus });
+                        }
+                    } catch (err) {
+                        console.warn('Разбор .cdw не удался, показываю превью листа', err);
+                    }
+                    // запасной вариант: превью листа (TIFF внутри файла, обычно со смещения 84)
                     const tiffAt = findTiffOffset(buffer);
                     if (tiffAt >= 0) {
                         const sheet = await tiffToPng(buffer.slice(tiffAt));
