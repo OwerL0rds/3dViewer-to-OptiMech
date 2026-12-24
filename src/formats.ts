@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'emf' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -34,6 +34,11 @@ export const FORMATS: FormatSpec[] = [
     {
         ext: 'dwf', label: 'Autodesk DWF', kind: 'unsupported', category: 'Чертежи', status: 'no',
         hint: 'DWF/DWFx — закрытый контейнер Autodesk. Откройте файл в Design Review / AutoCAD и сохраните как PDF или DXF.',
+    },
+    {
+        ext: 'emf', label: 'Enhanced Metafile (EMF)', kind: 'emf', category: 'Чертежи',
+        engine: 'векторы EMF → SVG (точная геометрия листа и надписи)', status: 'ok',
+        hint: 'Экспорт листа из КОМПАС: Файл → Сохранить как → Enhanced Metafile (*.emf). Геометрия, размеры и надписи берутся из файла, без перевода.',
     },
     {
         ext: 'dwfx', label: 'Autodesk DWFx', kind: 'dwfx', category: 'Чертежи',
@@ -115,7 +120,7 @@ export const FORMATS: FormatSpec[] = [
     {
         ext: 'cdw', label: 'КОМПАС-3D чертёж', kind: 'ole', category: 'Чертежи',
         engine: 'векторы КОМПАС → DXF (экспериментально)', status: 'warn',
-        hint: 'КОМПАС-3D: показано встроенное превью (если есть). Геометрия и надписи не читаются. Сохраните чертёж в PDF или DWG и откройте его здесь.',
+        hint: 'КОМПАС-3D: показано встроенное превью (если есть). Для точного листа с геометрией и надписями: в КОМПАС откройте чертёж → Файл → Сохранить как → Enhanced Metafile (*.emf) и загрузите этот EMF.',
     },
     {
         ext: 'm3d', label: 'КОМПАС-3D модель', kind: 'kompas', category: '3D-модели',

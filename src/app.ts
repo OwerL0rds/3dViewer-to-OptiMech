@@ -468,6 +468,13 @@ export class App {
                     ],
                 });
             }
+            case 'emf': {
+                onStatus('Чтение EMF…');
+                const { emfToSvg } = await import('./converters/emf');
+                const result = emfToSvg(await entry.file.arrayBuffer());
+                const blob = new Blob([result.svg], { type: 'image/svg+xml' });
+                return new ImageViewer(host, this.objectUrl(blob), entry.name, blob.size);
+            }
             case 'tiff': {
                 onStatus('Декодирование TIFF…');
                 const result = await tiffToPng(await entry.file.arrayBuffer());
