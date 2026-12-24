@@ -6,7 +6,7 @@ import './styles.css';
 import { FILE_ACCEPT, FORMATS, formatOf, extOf, sniffFormat, type FormatSpec } from './formats';
 import { formatBytes, formatNumber, readHead } from './lib/utils';
 import { dwgToDxf } from './lib/wasm';
-import { parseM3D, loadAssembly, parseAssembly } from './lib/kompas/m3d';
+import { parseM3D, loadAssembly } from './lib/kompas/m3d';
 import { partsToStl } from './converters/kompasToStl';
 import { isKompasDft, kompasDftToDxf } from './converters/kompasDft';
 import { kompasCdwToDxf } from './converters/kompasCdw';
