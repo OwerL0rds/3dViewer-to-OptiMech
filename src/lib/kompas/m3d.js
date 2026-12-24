@@ -337,7 +337,19 @@ function parseLegacyLayout(d) {
     types.push({ file: base, count: m ? parseInt(m[1], 10) : null });
   }
   if (!types.length) return { types: [], records: [] };
-  const records = findRotations(d, 0).map(r => ({ R: r.R, t: r.t }));
+  // Placement records of one assembly are laid out at a constant stride (~614-630 bytes).
+  // The byte 73 bytes after each record is the index of its referenced file (verified on
+  // two assemblies against the VRML export). Keep the longest run of consecutive records
+  // with valid indices; stray records (the root, coordinate systems) sit in other runs.
+  const all = findRotations(d, 0).map(r => ({ at: r.at, R: r.R, t: r.t, type: d[r.at + 73] }));
+  const valid = all.filter(r => r.type < types.length);
+  const runs = [];
+  for (const r of valid) {
+    const last = runs[runs.length - 1];
+    if (last && r.at - last[last.length - 1].at <= 700) last.push(r); else runs.push([r]);
+  }
+  runs.sort((a, b) => b.length - a.length);
+  const records = (runs[0] || []).map(r => ({ R: r.R, t: r.t, type: r.type }));
   return { types, records };
 }
 
@@ -485,7 +497,7 @@ export function placeMesh(positions, R, t, transpose = true) {
  */
 export async function loadAssembly(arrayBuffer, resolve, { transpose = true } = {}) {
   const asm = parseAssembly(arrayBuffer);
-  if (asm.legacy && asm.layout && asm.layout.types.length && asm.layout.records.length <= 40) {
+  if (asm.legacy && asm.layout && asm.layout.types.length) {
     const { types, records } = asm.layout;
     const loaded = [];
     let complete = true;
@@ -499,7 +511,12 @@ export async function loadAssembly(arrayBuffer, resolve, { transpose = true } = 
       }
       loaded.push({ count: t.count, lo, hi });
     }
-    if (complete && loaded.length <= 12) {
+    const typed = records.length && records.every(r => r.type != null && r.type < types.length);
+    if (complete && typed) {
+      asm.components = records.map(r => ({
+        file: types[r.type].file, path: types[r.type].file, rotation: r.R, translation: r.t, chunk: 0,
+      }));
+    } else if (complete && loaded.length <= 12) {
       const sol = solveAssembly(loaded, records);
       if (sol) {
         asm.components = sol.assign.map(a => ({
