@@ -119,6 +119,18 @@ function qs<T extends HTMLElement>(selector: string): T {
     return node;
 }
 
+/** Смещение TIFF-заголовка (II*\\0 или MM\\0*) в первых 1 МБ файла, либо -1. */
+function findTiffOffset(buffer: ArrayBuffer): number {
+    const u8 = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1 << 20));
+    for (let i = 0; i + 4 <= u8.length; i++) {
+        if ((u8[i] === 0x49 && u8[i + 1] === 0x49 && u8[i + 2] === 0x2a && u8[i + 3] === 0x00) ||
+            (u8[i] === 0x4d && u8[i + 1] === 0x4d && u8[i + 2] === 0x00 && u8[i + 3] === 0x2a)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 export class App {
     private files: FileEntry[] = [];
     private activeId: string | null = null;
@@ -469,11 +481,25 @@ export class App {
                         return Dxf2DViewer.open(host, { url: this.objectUrl(dxfBlob), onStatus });
                     }
                 }
-                if (EXPORT_TIPS[entry.ext]) this.showExportTip(EXPORT_TIPS[entry.ext]);
                 onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
+                if (entry.ext === 'cdw') {
+                    // КОМПАС V15: превью листа лежит как TIFF внутри файла (обычно со смещения 84)
+                    const tiffAt = findTiffOffset(buffer);
+                    if (tiffAt >= 0) {
+                        const sheet = await tiffToPng(buffer.slice(tiffAt));
+                        return new ImageViewer(
+                            host,
+                            this.objectUrl(sheet.blob),
+                            entry.name,
+                            sheet.blob.size,
+                            'превью листа из файла КОМПАС (низкое разрешение). Геометрия не читается: для размеров сохраните из КОМПАС в DXF.',
+                        );
+                    }
+                }
                 // 1) стандартная миниатюра в свойствах файла; 2) запасной вариант — любая
                 // встроенная PNG/JPEG/BMP, которую браузер способен декодировать
+                if (EXPORT_TIPS[entry.ext]) this.showExportTip(EXPORT_TIPS[entry.ext]);
                 const thumb = extractOleThumbnail(buffer);
                 let previewUrl: string | null = thumb ? this.objectUrl(thumb.blob) : null;
                 let previewSize = thumb?.blob.size ?? 0;

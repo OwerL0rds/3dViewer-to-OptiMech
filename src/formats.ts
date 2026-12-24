@@ -114,7 +114,7 @@ export const FORMATS: FormatSpec[] = [
     },
     {
         ext: 'cdw', label: 'КОМПАС-3D чертёж', kind: 'ole', category: 'Чертежи',
-        engine: 'встроенное превью (OLE)', status: 'warn',
+        engine: 'превью листа из файла (TIFF)', status: 'warn',
         hint: 'КОМПАС-3D: показано встроенное превью (если есть). Геометрия и надписи не читаются. Сохраните чертёж в PDF или DWG и откройте его здесь.',
     },
     {
