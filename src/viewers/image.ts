@@ -28,6 +28,9 @@ export class ImageViewer implements ViewerHandle {
 
         this.stage = document.createElement('div');
         this.stage.className = 'image-stage';
+        this.stage.style.position = 'absolute';
+        this.stage.style.inset = '0';
+        this.stage.style.overflow = 'hidden';
 
         if (this.note) {
             const banner = document.createElement('div');
@@ -83,7 +86,16 @@ export class ImageViewer implements ViewerHandle {
     }
 
     private applyTransform(): void {
-        this.img.style.transform = `translate(${this.offsetX}px, ${this.offsetY}px) scale(${this.scale})`;
+        // изображение абсолютно позиционировано в левом верхнем углу сцены и центрируется расчётом:
+        // иначе большой исходный размер (например, лист EMF 3179 px) уходит за пределы видимой области
+        const box = this.stage.getBoundingClientRect();
+        const w = this.natural.width * this.scale, h = this.natural.height * this.scale;
+        const baseX = (box.width - w) / 2, baseY = (box.height - h) / 2;
+        this.img.style.position = 'absolute';
+        this.img.style.left = '0px';
+        this.img.style.top = '0px';
+        this.img.style.transformOrigin = '0 0';
+        this.img.style.transform = `translate(${baseX + this.offsetX}px, ${baseY + this.offsetY}px) scale(${this.scale})`;
     }
 
     fit(): void {

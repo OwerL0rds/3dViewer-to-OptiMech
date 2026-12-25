@@ -492,6 +492,20 @@ export class App {
                 onStatus('Поиск встроенного превью…');
                 const buffer = await entry.file.arrayBuffer();
                 if (entry.ext === 'cdw') {
+                    // Если рядом (в тех же файлах) есть экспорт листа в EMF с тем же именем — это точный эталон КОМПАС
+                    const stemOf = (name: string) => fileKey(name).replace(/\.[^.]+$/, '');
+                    const sibling = this.files.find((f) => f.ext === 'emf' && stemOf(f.name) === stemOf(entry.name));
+                    if (sibling) {
+                        try {
+                            onStatus('Чтение экспорта EMF листа…');
+                            const { emfToSvg } = await import('./converters/emf');
+                            const result = emfToSvg(await sibling.file.arrayBuffer());
+                            const blob = new Blob([result.svg], { type: 'image/svg+xml' });
+                            return new ImageViewer(host, this.objectUrl(blob), entry.name, blob.size);
+                        } catch (err) {
+                            console.warn('EMF рядом с .cdw не открылся, пробую разбор .cdw', err);
+                        }
+                    }
                     // геометрия: читатель КОМПАС (старый контейнер KF) → DXF с линейкой и вписыванием
                     try {
                         onStatus('Разбор чертежа КОМПАС…');
