@@ -1137,7 +1137,7 @@ export class App {
             seen.add(spec.ext);
             chips.push(el('span', 'chip supported', spec.ext));
         }
-        for (const unsupported of ['dwf', 'dgn', 'sldprt', '3dm', 'ifc']) {
+        for (const unsupported of ['dwf', 'dgn', 'sldprt', 'ifc']) {
             chips.push(el('span', 'chip pending', unsupported));
         }
         container.append(...chips);

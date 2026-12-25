@@ -168,6 +168,7 @@ export function loadOcct(onStatus?: (text: string) => void): Promise<OcctModule>
 export interface RhinoModule {
     File3dm: { fromByteArray(bytes: Uint8Array): RhinoDoc | null };
     MeshType: { Default: number; Render: number; Analysis: number; Preview: number; Any: number };
+    Brep: { createFromSurface(surface: unknown): unknown };
 }
 
 export interface RhinoDoc {

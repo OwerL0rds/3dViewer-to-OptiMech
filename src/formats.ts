@@ -94,8 +94,8 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'brep', label: 'OpenCascade BREP', kind: 'step', category: '3D-модели', engine: 'OpenCascade (WebAssembly)', status: 'ok' },
     {
         ext: '3dm', label: 'Rhinoceros 3DM', kind: 'model', category: '3D-модели',
-        engine: 'rhino3dm (WebAssembly)', status: 'warn',
-        hint: 'Открываются меши и поверхности, у которых в файле сохранена триангуляция. NURBS без мешей не отобразятся: экспортируйте из Rhino в STEP или OBJ.',
+        engine: 'rhino3dm (WebAssembly)', status: 'ok',
+        hint: 'Меши открываются напрямую. Поверхности и тела (NURBS) триангулируются в браузере: точность зависит от сетки, для точных данных используйте STEP.',
     },
     {
         ext: 'sldprt', label: 'SolidWorks Part', kind: 'ole', category: '3D-модели',

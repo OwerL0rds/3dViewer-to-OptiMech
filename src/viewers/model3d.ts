@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { loadOcct, loadRhino, loadWebIfc, type RhinoMesh } from '../lib/wasm';
+import { loadOcct, loadRhino, loadWebIfc } from '../lib/wasm';
 import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
+import { tessellateFace } from '../lib/rhino-tess.js';
 import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
 
 export interface AssemblyPartInput {
@@ -307,7 +308,10 @@ export class Model3DViewer implements ViewerHandle {
         return new VRMLLoader().parse(text, '');
     }
 
-    /** Rhinoceros 3DM: берём сохранённые в файле меши поверхностей и мешей. */
+    /**
+     * Rhinoceros 3DM: меши объектов берутся из файла; NURBS-грани без сохранённой сетки
+     * триангулируются по параметрам поверхности (src/lib/rhino-tess.js).
+     */
     private async parse3dm(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
         const rhino = await loadRhino(onStatus);
         onStatus('Разбор 3DM…');
@@ -315,20 +319,10 @@ export class Model3DViewer implements ViewerHandle {
         if (!doc) throw new Error('rhino3dm не смог прочитать файл 3DM');
         const group = new THREE.Group();
         let skipped = 0;
-        for (const object of doc.objects) {
-            const geometry = object.geometry;
-            let mesh: RhinoMesh | null = null;
-            if (geometry?.vertices && geometry?.faces) {
-                mesh = geometry as unknown as RhinoMesh;
-            } else if (typeof geometry?.getMesh === 'function') {
-                mesh = geometry.getMesh(rhino.MeshType.Render) ?? geometry.getMesh(rhino.MeshType.Default);
-            }
-            const positions = mesh ? mesh.vertices.toFloatArray() : [];
-            const indices = mesh ? mesh.faces.toIntArray(true) : [];
-            if (!mesh || positions.length < 9 || indices.length < 3) {
-                skipped++;
-                continue;
-            }
+        let fromNurbs = 0;
+
+        const addPart = (positions: number[], indices: number[]) => {
+            if (positions.length < 9 || indices.length < 3) return false;
             const buffer = new THREE.BufferGeometry();
             buffer.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
             buffer.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
@@ -338,17 +332,65 @@ export class Model3DViewer implements ViewerHandle {
             const part = new THREE.Mesh(buffer, material);
             part.name = `Объект ${group.children.length + 1}`;
             group.add(part);
+            return true;
+        };
+
+        for (const object of doc.objects as unknown as Iterable<{ geometry: any }>) {
+            const geometry = object.geometry;
+            // 1) Готовый меш в файле
+            if (typeof geometry?.vertices?.toFloatArray === 'function' && typeof geometry?.faces?.toIntArray === 'function') {
+                const positions = geometry.vertices.toFloatArray() as number[];
+                const indices = geometry.faces.toIntArray(true) as number[];
+                if (addPart(positions, indices)) continue;
+                skipped++;
+                continue;
+            }
+            // 2) Брep (поверхности, тела): меш каждой грани, при отсутствии — собственная триангуляция
+            let brep: any = null;
+            if (typeof geometry?.faces?.count === 'number' && typeof geometry?.faces?.get === 'function') {
+                brep = geometry;
+            } else if (typeof geometry?.toBrep === 'function') {
+                try { brep = geometry.toBrep(true); } catch { brep = null; }
+            } else if (typeof geometry?.domain === 'function' && typeof geometry?.evaluate === 'function') {
+                try { brep = rhino.Brep.createFromSurface(geometry); } catch { brep = null; }
+            }
+            if (!brep || typeof brep.faces?.count !== 'number') {
+                skipped++;
+                continue;
+            }
+            const positions: number[] = [];
+            const indices: number[] = [];
+            for (let f = 0; f < brep.faces.count; f++) {
+                const face = brep.faces.get(f);
+                const mesh = face.getMesh(rhino.MeshType.Render) ?? face.getMesh(rhino.MeshType.Default);
+                if (mesh && mesh.vertices && mesh.faces) {
+                    const base = positions.length / 3;
+                    const p = mesh.vertices.toFloatArray() as number[];
+                    const idx = mesh.faces.toIntArray(true) as number[];
+                    positions.push(...p);
+                    for (const i of idx) indices.push(i + base);
+                } else {
+                    const tess = tessellateFace(rhino, face);
+                    const base = positions.length / 3;
+                    positions.push(...tess.positions);
+                    for (const i of tess.indices) indices.push(i + base);
+                    fromNurbs++;
+                }
+            }
+            if (addPart(positions, indices)) continue;
+            skipped++;
         }
         doc.delete?.();
         if (!group.children.length) {
-            throw new Error(
-                'В 3DM нет готовых мешей. Поверхности без сохранённой триангуляции не отображаются: пересохраните модель в Rhino с мешами или экспортируйте в STL/OBJ.',
-            );
+            throw new Error('В 3DM не найдено объектов, которые можно отобразить (меши, поверхности или тела).');
         }
         // Rhino: ось Z вверх → three.js: ось Y вверх
         group.rotateX(-Math.PI / 2);
         this.partNames.push(...group.children.map((child) => child.name));
-        if (skipped) onStatus(`Пропущено объектов без мешей: ${skipped}`);
+        const notes: string[] = [];
+        if (fromNurbs) notes.push(`граней, построенных по NURBS: ${fromNurbs}`);
+        if (skipped) notes.push(`пропущено объектов: ${skipped}`);
+        if (notes.length) onStatus(notes.join(', '));
         return group;
     }
 
