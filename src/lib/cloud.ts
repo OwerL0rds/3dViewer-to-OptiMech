@@ -87,6 +87,14 @@ function sanitizeName(name: string): string {
     return name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'file';
 }
 
+/** Роль пользователя: 'admin' может менять файлы, 'viewer' только смотреть. Без записи в таблице roles — viewer. */
+export async function getRole(session: Session): Promise<'admin' | 'viewer'> {
+    const res = await api(`/rest/v1/roles?select=role&user_id=eq.${session.user_id}`, {}, session);
+    if (!res.ok) return 'viewer';
+    const rows: { role: string }[] = await res.json();
+    return rows[0]?.role === 'admin' ? 'admin' : 'viewer';
+}
+
 export async function listFiles(session: Session): Promise<FileRow[]> {
     const res = await api('/rest/v1/files?select=id,name,path,size,created_at&order=created_at.desc', {}, session);
     if (!res.ok) throw new Error(`Список не загрузился (${res.status})`);
@@ -199,7 +207,9 @@ export function initCloud(onOpen: (files: File[]) => void): void {
         const session = await validSession();
         if (!session) return renderLogin();
         panel.innerHTML = '';
-        panel.appendChild(head(`Мои файлы · ${session.email}`));
+        const role = await getRole(session);
+        const canEdit = role === 'admin';
+        panel.appendChild(head(`Файлы · ${session.email}${canEdit ? '' : ' (только просмотр)'}`));
 
         const bar = document.createElement('div');
         bar.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;';
@@ -218,7 +228,8 @@ export function initCloud(onOpen: (files: File[]) => void): void {
         logout.className = 'btn btn-ghost';
         logout.textContent = 'Выйти';
         logout.onclick = () => { saveSession(null); renderLogin(); };
-        bar.append(pick, openSel, logout, upload);
+        if (canEdit) bar.append(pick);
+        bar.append(openSel, logout, upload);
         panel.appendChild(bar);
 
         const status = document.createElement('div');
@@ -250,6 +261,7 @@ export function initCloud(onOpen: (files: File[]) => void): void {
                     const del = document.createElement('button');
                     del.className = 'btn btn-ghost';
                     del.textContent = 'Удалить';
+                    del.style.display = canEdit ? '' : 'none';
                     del.onclick = async (e) => {
                         e.preventDefault();
                         if (!confirm(`Удалить «${row.name}»?`)) return;
