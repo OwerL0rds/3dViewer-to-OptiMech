@@ -270,6 +270,24 @@ export class App {
     }
 
     /* -------------------------------------------------------------- файлы */
+    /** Кнопка «Скачать EMF (неполный)» для .cdw: частичный конвертер (см. converters/cdwToEmf.ts). */
+    private async addPartialEmfButton(host: HTMLElement, buffer: ArrayBuffer, fileName: string): Promise<void> {
+        try {
+            const { kompasCdwToEmf } = await import('./converters/cdwToEmf');
+            const result = kompasCdwToEmf(buffer);
+            const link = document.createElement('a');
+            link.href = this.objectUrl(result.emf);
+            link.download = fileName.replace(/\.[^.]+$/, '') + ' (частичный).emf';
+            link.textContent = 'Скачать EMF (неполный)';
+            link.title = 'Частичный экспорт: штриховка и часть размеров в .cdw без EMF пока не распознаются';
+            link.style.cssText = 'position:absolute;top:12px;right:12px;z-index:30;background:rgba(15,23,42,0.92);border:1px solid #334155;color:#e2e8f0;padding:8px 14px;border-radius:8px;font-size:13px;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+            host.style.position ||= 'relative';
+            host.appendChild(link);
+        } catch (err) {
+            console.warn('Частичный EMF недоступен', err);
+        }
+    }
+
     private async addFiles(list: File[]): Promise<void> {
         const added: FileEntry[] = [];
         for (const file of list) {
@@ -511,7 +529,9 @@ export class App {
                         onStatus('Разбор чертежа КОМПАС…');
                         const cdw = kompasCdwToDxf(buffer);
                         if (cdw.count > 0) {
-                            return Dxf2DViewer.open(host, { url: this.objectUrl(cdw.blob), onStatus });
+                            const cdwViewer = await Dxf2DViewer.open(host, { url: this.objectUrl(cdw.blob), onStatus });
+                            await this.addPartialEmfButton(host, buffer, entry.name);
+                            return cdwViewer;
                         }
                     } catch (err) {
                         console.warn('Разбор .cdw не удался, показываю превью листа', err);
