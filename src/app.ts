@@ -7,6 +7,7 @@ import { FILE_ACCEPT, FORMATS, formatOf, extOf, sniffFormat, type FormatSpec } f
 import { formatBytes, formatNumber, readHead } from './lib/utils';
 import { dwgToDxf } from './lib/wasm';
 import { parseM3D, loadAssembly, parseAssembly } from './lib/kompas/m3d';
+import { initCloud } from './lib/cloud';
 import { partsToStl } from './converters/kompasToStl';
 import { isKompasDft, kompasDftToDxf } from './converters/kompasDft';
 import { kompasCdwToDxf } from './converters/kompasCdw';
@@ -170,6 +171,7 @@ export class App {
         this.viewport.addEventListener('pointerup', () => setTimeout(() => this.renderStatus(), 0));
         this.fileInput.accept = FILE_ACCEPT;
         this.wireEvents();
+        initCloud((files) => void this.addFiles(files));
         this.renderFileList();
         this.renderStatus();
         this.renderFormatChips();
