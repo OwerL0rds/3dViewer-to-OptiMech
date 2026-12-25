@@ -278,11 +278,31 @@ export class App {
             const link = document.createElement('a');
             link.href = this.objectUrl(result.emf);
             link.download = fileName.replace(/\.[^.]+$/, '') + ' (частичный).emf';
-            link.textContent = 'Скачать EMF (неполный)';
+            link.textContent = 'Скачать частичный EMF';
             link.title = 'Частичный экспорт: штриховка и часть размеров в .cdw без EMF пока не распознаются';
-            link.style.cssText = 'position:absolute;top:12px;right:12px;z-index:30;background:rgba(15,23,42,0.92);border:1px solid #334155;color:#e2e8f0;padding:8px 14px;border-radius:8px;font-size:13px;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+            link.style.cssText = 'display:inline-block;margin-top:8px;background:#1e293b;border:1px solid #475569;color:#e2e8f0;padding:6px 12px;border-radius:6px;font-size:13px;text-decoration:none;';
             host.style.position ||= 'relative';
-            host.appendChild(link);
+            const banner = document.createElement('div');
+            banner.setAttribute('role', 'note');
+            banner.className = 'cdw-note-banner';
+            banner.style.cssText = 'position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:30;max-width:92%;width:640px;background:rgba(15,23,42,0.95);border:1px solid #f59e0b;color:#e2e8f0;padding:12px 16px;border-radius:8px;font-size:13px;line-height:1.5;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+            banner.innerHTML = '';
+            const title = document.createElement('div');
+            title.style.cssText = 'font-weight:600;margin-bottom:6px;color:#fcd34d;';
+            title.textContent = 'Приносим извинения: чертёж может отображаться неполно';
+            const body = document.createElement('div');
+            body.textContent = 'Чертёж .cdw без экспорта в EMF читается частично: штриховка, часть размеров и окружности могут не показываться или стоять не на месте. Чтобы получить точный вид:';
+            const steps = document.createElement('ol');
+            steps.style.cssText = 'margin:6px 0 0 18px;padding:0;';
+            const items = [
+                'Откройте этот чертёж в КОМПАС-3D.',
+                'Выберите Файл → Сохранить как → Enhanced Metafile (*.emf).',
+                'Назовите файл так же, как .cdw, и сохраните рядом.',
+                'На сайте загрузите .cdw и .emf вместе, выбрав оба файла. Лист откроется полностью, с размерами, штриховкой и надписями.',
+            ];
+            for (const t of items) { const li = document.createElement('li'); li.textContent = t; steps.appendChild(li); }
+            banner.append(title, body, steps, link);
+            host.appendChild(banner);
         } catch (err) {
             console.warn('Частичный EMF недоступен', err);
         }
