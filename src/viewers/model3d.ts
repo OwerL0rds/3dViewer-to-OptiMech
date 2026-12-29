@@ -67,8 +67,11 @@ export class Model3DViewer implements ViewerHandle {
     private rafId = 0;
     /* IFC: структура, свойства и группы по элементам */
     private ifc: { info: IfcInfo; groups: Map<number, THREE.Group> } | null = null;
-    /** Дерево сцены SketchUp (openskp), для панели структуры. */
-    private skpTree: import('openskp').InstanceNode | null = null;
+    /** SketchUp: узлы дерева в порядке обхода (индекс совпадает с узлом GLB), родители и глубина. */
+    private skpFlat: import('openskp').InstancedNode[] | null = null;
+    private skpParent: number[] = [];
+    private skpDepth: number[] = [];
+    private skpCard: HTMLElement | null = null;
     private selectedEmissive = new Map<THREE.MeshStandardMaterial, THREE.Color>();
     private ifcCard: HTMLElement | null = null;
 
@@ -712,29 +715,28 @@ export class Model3DViewer implements ViewerHandle {
 
         const sections: PanelSection[] = [{ title: 'Модель', items: model }];
 
-        if (this.skpTree) {
+        if (this.skpFlat) {
+            const flat = this.skpFlat;
             const lines: MetaItem[] = [];
             const layers = new Set<string>();
-            let total = 0;
-            const walk = (node: import('openskp').InstanceNode, depth: number): void => {
-                total++;
+            for (let i = 1; i < flat.length; i++) {
+                const node = flat[i];
                 if (node.layer) layers.add(node.layer);
                 if (lines.length < 60) {
                     const name = node.name || node.definitionName || 'Компонент';
                     lines.push({
-                        label: `${'\u2003'.repeat(depth)}${name}`,
-                        value: node.layer ? node.layer : '',
+                        label: `${'\u2003'.repeat(Math.max(0, this.skpDepth[i] - 1))}${name}`,
+                        value: node.layer ?? '',
                     });
                 }
-                for (const child of node.children) walk(child, depth + 1);
-            };
-            for (const child of this.skpTree.children) walk(child, 0);
+            }
+            const total = flat.length - 1;
             sections.push({
                 title: `SketchUp: дерево (${total})`,
                 items: lines,
                 note: total > 60
-                    ? `Показаны первые 60 из ${total}. Колонка справа — слой. Слоёв в файле: ${layers.size}.`
-                    : `Колонка справа — слой. Слоёв в файле: ${layers.size}.`,
+                    ? `Показаны первые 60 из ${total}. Справа — слой. Слоёв в файле: ${layers.size}. Нажмите на деталь, чтобы увидеть атрибуты.`
+                    : `Справа — слой. Слоёв в файле: ${layers.size}. Нажмите на деталь, чтобы увидеть атрибуты.`,
             });
         }
 
@@ -771,20 +773,57 @@ export class Model3DViewer implements ViewerHandle {
         return sections;
     }
 
-    /** SketchUp (.skp): дерево и геометрия читаются библиотекой openskp (MIT), сцена отдаётся как GLB в метрах. */
+    /** SketchUp (.skp): геометрия и дерево читаются библиотекой openskp (MIT). Экземпляры сохраняются как узлы GLB. */
     private async parseSkp(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
         onStatus('Чтение SketchUp…');
-        const { buildScene, toGLB } = await import('openskp');
-        const scene = buildScene(data);
+        const { buildInstancedScene, toInstancedGLB } = await import('openskp');
+        const scene = buildInstancedScene(data);
         if (!scene.bounds) throw new Error('В файле SketchUp нет геометрии');
-        this.skpTree = scene.sceneHierarchy;
+
+        // обход дерева в том же порядке, в каком openskp пишет узлы GLB
+        const flat: import('openskp').InstancedNode[] = [];
+        const parent: number[] = [];
+        const depth: number[] = [];
+        const walk = (node: import('openskp').InstancedNode, par: number, d: number): void => {
+            const index = flat.length;
+            flat.push(node);
+            parent.push(par);
+            depth.push(d);
+            for (const child of node.children) walk(child, index, d + 1);
+        };
+        walk(scene.sceneHierarchy, -1, 0);
+        this.skpFlat = flat;
+        this.skpParent = parent;
+        this.skpDepth = depth;
+
         onStatus('Сборка сцены…');
-        const glb = toGLB(scene, { textures: true });
-        const gltfScene = await this.parseGltf(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer);
-        // GLB в метрах; просмотрщик считает в миллиметрах, как и для IFC
+        const glb = toInstancedGLB(scene, { textures: true });
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const gltf = await new Promise<any>((resolve, reject) => {
+            new GLTFLoader().parse(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer, '', resolve, reject);
+        });
+        const nodeCount: number = gltf.parser?.json?.nodes?.length ?? 0;
         const group = new THREE.Group();
-        group.add(gltfScene);
+        group.add(gltf.scene);
+        // GLB в метрах; просмотрщик считает в миллиметрах, как и для IFC
         group.scale.setScalar(1000);
+
+        if (nodeCount === flat.length) {
+            for (let i = 0; i < nodeCount; i++) {
+                const obj: THREE.Object3D = await gltf.parser.getDependency('node', i);
+                obj.userData.skpIndex = i;
+            }
+            // каждый меш помечаем ближайшим узлом дерева, чтобы выбрать элемент по мешу
+            group.traverse((o) => {
+                if (!(o as THREE.Mesh).isMesh) return;
+                let p: THREE.Object3D | null = o;
+                while (p && p.userData.skpIndex === undefined) p = p.parent;
+                o.userData.skpMesh = p?.userData.skpIndex ?? -1;
+            });
+        } else {
+            console.warn('openskp: число узлов GLB не совпадает с деревом, выбор элементов отключён');
+            this.skpFlat = null;
+        }
         return group;
     }
 
@@ -817,6 +856,10 @@ export class Model3DViewer implements ViewerHandle {
 
     /* ----------------------------------------------------- IFC: выбор элемента */
     private pickElement(event: PointerEvent): void {
+        if (this.skpFlat) {
+            this.pickSkp(event);
+            return;
+        }
         if (!this.ifc) return;
         const rect = this.renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(
@@ -852,6 +895,8 @@ export class Model3DViewer implements ViewerHandle {
         this.selectedEmissive.clear();
         this.ifcCard?.remove();
         this.ifcCard = null;
+        this.skpCard?.remove();
+        this.skpCard = null;
     }
 
     private showCard(element: IfcElementInfo | undefined, id: number): void {
@@ -897,6 +942,93 @@ export class Model3DViewer implements ViewerHandle {
         }
         this.container.appendChild(card);
         this.ifcCard = card;
+    }
+
+    /* ----------------------------------------------------- SketchUp: выбор узла */
+    private pickSkp(event: PointerEvent): void {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        this.rulerRaycaster.setFromCamera(ndc, this.camera);
+        const hit = this.rulerRaycaster.intersectObject(this.root, true).find((h) => (h.object as THREE.Mesh).isMesh);
+        const index = hit?.object.userData?.skpMesh as number | undefined;
+        if (index === undefined || index < 0) {
+            this.clearSelection();
+            return;
+        }
+        this.selectSkp(index);
+    }
+
+    private selectSkp(index: number): void {
+        this.clearSelection();
+        this.root.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (!mesh.isMesh || mesh.userData.skpMesh !== index) return;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of materials) {
+                const material = m as THREE.MeshStandardMaterial;
+                if (!material.emissive || this.selectedEmissive.has(material)) continue;
+                this.selectedEmissive.set(material, material.emissive.clone());
+                material.emissive.set(0x3b82f6);
+            }
+        });
+        this.showSkpCard(index);
+    }
+
+    private showSkpCard(index: number): void {
+        const flat = this.skpFlat;
+        if (!flat) return;
+        const node = flat[index];
+        const card = document.createElement('div');
+        card.style.cssText =
+            'position:absolute;left:12px;bottom:12px;z-index:12;max-width:360px;max-height:60%;overflow:auto;' +
+            'background:rgba(15,23,42,0.94);border:1px solid #334155;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:13px;';
+        const line = (text: string, css = '') => {
+            const div = document.createElement('div');
+            div.style.cssText = css;
+            div.textContent = text;
+            return div;
+        };
+        const close = document.createElement('button');
+        close.textContent = '×';
+        close.style.cssText = 'float:right;background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer;';
+        close.onclick = () => this.clearSelection();
+        card.appendChild(close);
+
+        const path: string[] = [];
+        for (let p = this.skpParent[index]; p > 0; p = this.skpParent[p]) path.unshift(flat[p].name || flat[p].definitionName);
+        card.appendChild(line(node.name || node.definitionName || 'Компонент', 'font-weight:600;color:#38bdf8;'));
+        if (node.definitionName && node.definitionName !== node.name) card.appendChild(line(`Определение: ${node.definitionName}`, 'color:#94a3b8;'));
+        if (path.length) card.appendChild(line(`Путь: ${path.join(' › ')}`, 'color:#94a3b8;'));
+        if (node.layer) card.appendChild(line(`Слой: ${node.layer}`, 'color:#94a3b8;'));
+        if (node.guid) card.appendChild(line(`GUID: ${node.guid}`, 'color:#94a3b8;font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;'));
+        const [px, py, pz] = node.positionMm;
+        card.appendChild(line(`Положение, мм: ${formatNumber(px, 1)}, ${formatNumber(py, 1)}, ${formatNumber(pz, 1)}`, 'color:#94a3b8;font-size:12px;'));
+
+        const sections: [string, Record<string, string>][] = [];
+        if (Object.keys(node.properties).length) sections.push(['Атрибуты компонента', node.properties]);
+        for (const [dict, values] of Object.entries(node.attributeDictionaries)) sections.push([`Словарь: ${dict}`, values]);
+        for (const [title, values] of sections) {
+            card.appendChild(line(title, 'margin-top:8px;font-weight:600;color:#94a3b8;'));
+            for (const [key, value] of Object.entries(values)) {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:2px 10px;';
+                const k = document.createElement('div');
+                k.style.color = '#94a3b8';
+                k.textContent = key;
+                const v = document.createElement('div');
+                v.style.wordBreak = 'break-word';
+                v.textContent = value;
+                row.append(k, v);
+                card.appendChild(row);
+            }
+        }
+        if (!sections.length) card.appendChild(line('Атрибутов нет', 'color:#64748b;margin-top:6px;'));
+
+        this.container.appendChild(card);
+        this.skpCard = card;
     }
 
     private addRulerPoint(point: THREE.Vector3): void {
