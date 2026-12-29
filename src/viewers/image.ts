@@ -17,6 +17,8 @@ export class ImageViewer implements ViewerHandle {
     private fileSize = 0;
     private name = '';
     private updateCallback: (() => void) | null = null;
+    private keepView = false;
+    private currentUrl: string | null = null;
 
     private note: string | null;
 
@@ -46,9 +48,16 @@ export class ImageViewer implements ViewerHandle {
         this.img.alt = name;
         this.img.draggable = false;
         this.img.className = 'image-content';
+        this.currentUrl = url;
         this.img.onload = () => {
             this.natural = { width: this.img.naturalWidth, height: this.img.naturalHeight };
-            this.fit();
+            if (this.keepView) {
+                // смена изображения (переключение слоёв): сохраняем масштаб и положение
+                this.keepView = false;
+                this.applyTransform();
+            } else {
+                this.fit();
+            }
             this.updateCallback?.();
         };
 
@@ -106,6 +115,15 @@ export class ImageViewer implements ViewerHandle {
         this.offsetX = 0;
         this.offsetY = 0;
         this.applyTransform();
+    }
+
+    /** Подменяет изображение, сохраняя текущий масштаб и положение. */
+    setSource(url: string): void {
+        this.keepView = true;
+        const previous = this.currentUrl;
+        this.currentUrl = url;
+        this.img.src = url;
+        if (previous && previous !== url) URL.revokeObjectURL(previous);
     }
 
     resize(): void {

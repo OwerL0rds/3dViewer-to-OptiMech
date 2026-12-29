@@ -13,7 +13,6 @@ import { isKompasDft, kompasDftToDxf } from './converters/kompasDft';
 import { kompasCdwToDxf } from './converters/kompasCdw';
 import { hpglToDxf } from './converters/hpgl';
 import { dxbToDxf } from './converters/dxb';
-import { tiffToPng } from './converters/tiff';
 import { dwfxToSvg } from './converters/dwfx';
 import { extractOleThumbnail } from './converters/oleThumb';
 import { extractEmbeddedImages, pickLargestDecodable } from './converters/preview';
@@ -23,6 +22,7 @@ import { Dxf2DViewer } from './viewers/dxf';
 import { Model3DViewer } from './viewers/model3d';
 import { PdfViewer } from './viewers/pdf';
 import { ImageViewer } from './viewers/image';
+import { tiffToPng } from './converters/tiff';
 import { icon } from './ui/icons';
 import type { MetaItem, ToolButton, ViewerHandle } from './viewers/types';
 
@@ -516,9 +516,15 @@ export class App {
                 return new ImageViewer(host, this.objectUrl(blob), entry.name, blob.size);
             }
             case 'tiff': {
-                onStatus('Декодирование TIFF…');
-                const result = await tiffToPng(await entry.file.arrayBuffer());
-                return new ImageViewer(host, this.objectUrl(result.blob), entry.name, result.blob.size);
+                const { openTiffLayers } = await import('./viewers/tiff-layers');
+                return openTiffLayers(
+                    host,
+                    await entry.file.arrayBuffer(),
+                    entry.name,
+                    entry.file.size,
+                    (blob) => this.objectUrl(blob),
+                    onStatus,
+                );
             }
             case 'ole': {
                 if (entry.ext === 'dft') {
