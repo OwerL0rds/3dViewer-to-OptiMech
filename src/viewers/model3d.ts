@@ -722,21 +722,17 @@ export class Model3DViewer implements ViewerHandle {
             for (let i = 1; i < flat.length; i++) {
                 const node = flat[i];
                 if (node.layer) layers.add(node.layer);
-                if (lines.length < 60) {
-                    const name = node.name || node.definitionName || 'Компонент';
-                    lines.push({
-                        label: `${'\u2003'.repeat(Math.max(0, this.skpDepth[i] - 1))}${name}`,
-                        value: node.layer ?? '',
-                    });
-                }
+                const name = node.name || node.definitionName || 'Компонент';
+                lines.push({
+                    label: `${'\u2003'.repeat(Math.max(0, this.skpDepth[i] - 1))}${name}`,
+                    value: node.layer ?? '',
+                });
             }
             const total = flat.length - 1;
             sections.push({
                 title: `SketchUp: дерево (${total})`,
                 items: lines,
-                note: total > 60
-                    ? `Показаны первые 60 из ${total}. Справа — слой. Слоёв в файле: ${layers.size}. Нажмите на деталь, чтобы увидеть атрибуты.`
-                    : `Справа — слой. Слоёв в файле: ${layers.size}. Нажмите на деталь, чтобы увидеть атрибуты.`,
+                note: `Все ${total} в файле. Справа — слой. Слоёв: ${layers.size}. Нажмите на деталь, чтобы увидеть атрибуты.`,
             });
         }
 
