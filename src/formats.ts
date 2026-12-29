@@ -152,8 +152,8 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'skp', label: 'SketchUp', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ/DAE.' },
     {
         ext: 'ifc', label: 'IFC (BIM)', kind: 'model', category: '3D-модели',
-        engine: 'web-ifc (WebAssembly)', status: 'warn',
-        hint: 'Показывается геометрия элементов. Свойства и дерево IFC-объектов пока не отображаются.',
+        engine: 'web-ifc (WebAssembly)', status: 'ok',
+        hint: 'Геометрия, структура этажей и свойства элементов (наборы свойств и количеств). Клик по элементу показывает его данные.',
     },
     { ext: '3ds', label: '3D Studio', kind: 'model', category: '3D-модели', engine: 'three.js TDSLoader', status: 'ok' },
     { ext: 'wrl', label: 'VRML 2.0', kind: 'model', category: '3D-модели', engine: 'three.js VRMLLoader', status: 'ok', hint: 'Поддерживается VRML 2.0 / VRML97 (текстовый). Старый VRML 1.0 может открыться частично.' },

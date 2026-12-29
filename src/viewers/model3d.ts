@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadOcct, loadRhino, loadWebIfc } from '../lib/wasm';
+import { readIfcInfo, type IfcInfo, type IfcElementInfo } from '../lib/ifc-info';
 import { downloadBlob, formatLength, formatNumber } from '../lib/utils';
 import { tessellateFace } from '../lib/rhino-tess.js';
 import type { MetaItem, PanelSection, ToolButton, ViewerHandle } from './types';
@@ -64,6 +65,10 @@ export class Model3DViewer implements ViewerHandle {
     private formatLabel = '';
     private pointCloud = false;
     private rafId = 0;
+    /* IFC: структура, свойства и группы по элементам */
+    private ifc: { info: IfcInfo; groups: Map<number, THREE.Group> } | null = null;
+    private selectedEmissive = new Map<THREE.MeshStandardMaterial, THREE.Color>();
+    private ifcCard: HTMLElement | null = null;
 
     private constructor(container: HTMLElement) {
         this.container = container;
@@ -394,14 +399,26 @@ export class Model3DViewer implements ViewerHandle {
         return group;
     }
 
-    /** IFC (BIM): геометрия элементов через web-ifc, однопоточный режим. */
+    /** IFC (BIM): геометрия по элементам через web-ifc, однопоточный режим; структура и свойства — из той же модели. */
     private async parseIfc(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
         const api = await loadWebIfc(onStatus);
+        const WebIFC = await import('web-ifc');
         onStatus('Разбор IFC…');
         const modelId = api.OpenModel(new Uint8Array(data), { COORDINATE_TO_ORIGIN: true });
         const group = new THREE.Group();
+        const groups = new Map<number, THREE.Group>();
+        let info: IfcInfo | null = null;
         try {
+            // applyLinearScalingFactor: координаты в метрах независимо от единиц файла (мм, м)
             api.StreamAllMeshes(modelId, (flat) => {
+                const elementId = flat.expressID;
+                let owner = groups.get(elementId);
+                if (!owner) {
+                    owner = new THREE.Group();
+                    owner.userData.expressID = elementId;
+                    groups.set(elementId, owner);
+                    group.add(owner);
+                }
                 for (let g = 0; g < flat.geometries.size(); g++) {
                     const placed = flat.geometries.get(g);
                     const geom = api.GetGeometry(modelId, placed.geometryExpressID);
@@ -439,17 +456,38 @@ export class Model3DViewer implements ViewerHandle {
                     const part = new THREE.Mesh(buffer, material);
                     part.matrixAutoUpdate = false;
                     part.matrix.fromArray(placed.flatTransformation);
-                    part.name = `Элемент ${group.children.length + 1}`;
-                    group.add(part);
+                    owner.add(part);
                 }
-            });
+            }, true);
+            try {
+                info = readIfcInfo(api, modelId, WebIFC as unknown as Record<string, number>, [...groups.keys()]);
+            } catch {
+                info = null; // структура и свойства — необязательны: геометрия показывается всё равно
+            }
         } finally {
             api.CloseModel(modelId);
         }
+        // пустые элементы (без треугольников) не нужны
+        for (const [id, owner] of groups) {
+            if (!owner.children.length) {
+                groups.delete(id);
+                group.remove(owner);
+            }
+        }
         if (!group.children.length) throw new Error('В IFC-файле не найдено геометрии для отображения');
-        // IFC: ось Z вверх → three.js: ось Y вверх
+        if (info) this.ifc = { info, groups };
+        // состав: тип каждого элемента (имена элементов — в карточке при выборе)
+        for (const owner of groups.values()) {
+            const id = owner.userData.expressID as number;
+            const type = info?.elements.get(id)?.type ?? 'IFC элемент';
+            owner.name = type;
+            this.partNames.push(type);
+        }
+        // IFC: ось Z вверх → three.js: ось Y вверх; метры → миллиметры (базовая единица просмотрщика)
         group.rotateX(-Math.PI / 2);
-        this.partNames.push(...group.children.map((child) => child.name));
+        group.scale.setScalar(1000);
+        // матрицы до вычисления рамки камеры: иначе вписывание считает модель без масштаба
+        group.updateMatrixWorld(true);
         return group;
     }
 
@@ -669,6 +707,22 @@ export class Model3DViewer implements ViewerHandle {
 
         const sections: PanelSection[] = [{ title: 'Модель', items: model }];
 
+        if (this.ifc) {
+            const info = this.ifc.info;
+            const items: MetaItem[] = [];
+            if (info.project) items.push({ label: 'Проект', value: info.project.name || '—' });
+            items.push({ label: 'Элементов', value: formatNumber(info.stats.elements) });
+            items.push({ label: 'Наборов свойств', value: formatNumber(info.stats.psets) });
+            for (const storey of info.storeys) {
+                items.push({ label: storey.name || 'Этаж', value: `${storey.elements} эл.` });
+            }
+            sections.push({
+                title: 'IFC: структура',
+                items,
+                note: 'Нажмите на элемент в модели, чтобы увидеть его свойства.',
+            });
+        }
+
         // список деталей показываем, только если имена действительно различаются
         const counts = new Map<string, number>();
         for (const name of this.partNames) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -694,9 +748,13 @@ export class Model3DViewer implements ViewerHandle {
     private onRulerUp = (event: PointerEvent): void => {
         const down = this.rulerDown;
         this.rulerDown = null;
-        if (!this.rulerOn || !down) return;
+        if (!down) return;
         // сдвиг мыши — это вращение модели, а не выбор точки
         if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
+        if (!this.rulerOn) {
+            this.pickElement(event);
+            return;
+        }
         const rect = this.renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(
             ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -708,6 +766,90 @@ export class Model3DViewer implements ViewerHandle {
             .find((h) => (h.object as THREE.Mesh).isMesh);
         if (hit) this.addRulerPoint(hit.point.clone());
     };
+
+    /* ----------------------------------------------------- IFC: выбор элемента */
+    private pickElement(event: PointerEvent): void {
+        if (!this.ifc) return;
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        this.rulerRaycaster.setFromCamera(ndc, this.camera);
+        const hit = this.rulerRaycaster.intersectObject(this.root, true).find((h) => (h.object as THREE.Mesh).isMesh);
+        const id = hit?.object.parent?.userData?.expressID as number | undefined;
+        if (id === undefined) {
+            this.clearSelection();
+            return;
+        }
+        this.selectElement(id);
+    }
+
+    private selectElement(id: number): void {
+        if (!this.ifc) return;
+        this.clearSelection();
+        const owner = this.ifc.groups.get(id);
+        if (!owner) return;
+        for (const child of owner.children) {
+            const mesh = child as THREE.Mesh;
+            const material = mesh.material as THREE.MeshStandardMaterial;
+            this.selectedEmissive.set(material, material.emissive.clone());
+            material.emissive.set(0x3b82f6);
+        }
+        this.showCard(this.ifc.info.elements.get(id), id);
+    }
+
+    private clearSelection(): void {
+        for (const [material, color] of this.selectedEmissive) material.emissive.copy(color);
+        this.selectedEmissive.clear();
+        this.ifcCard?.remove();
+        this.ifcCard = null;
+    }
+
+    private showCard(element: IfcElementInfo | undefined, id: number): void {
+        const card = document.createElement('div');
+        card.style.cssText =
+            'position:absolute;left:12px;bottom:12px;z-index:12;max-width:360px;max-height:60%;overflow:auto;' +
+            'background:rgba(15,23,42,0.94);border:1px solid #334155;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:13px;';
+        const line = (text: string, css = '') => {
+            const div = document.createElement('div');
+            div.style.cssText = css;
+            div.textContent = text;
+            return div;
+        };
+        const close = document.createElement('button');
+        close.textContent = '×';
+        close.style.cssText = 'float:right;background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer;';
+        close.onclick = () => this.clearSelection();
+        card.appendChild(close);
+        card.appendChild(line(element?.type ?? `IFC #${id}`, 'font-weight:600;color:#38bdf8;'));
+        card.appendChild(line(element?.name || '(без имени)', 'margin-bottom:6px;'));
+        if (element) {
+            if (element.storey) card.appendChild(line(`Этаж: ${element.storey}`, 'color:#94a3b8;'));
+            if (element.globalId) card.appendChild(line(`GlobalId: ${element.globalId}`, 'color:#94a3b8;font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;'));
+            let rows = 0;
+            for (const pset of element.psets) {
+                if (rows > 300) break;
+                card.appendChild(line(`${pset.kind === 'quantity' ? 'Количества' : 'Свойства'}: ${pset.name}`, 'margin-top:8px;font-weight:600;color:#94a3b8;'));
+                for (const prop of pset.props) {
+                    if (rows++ > 300) break;
+                    const row = document.createElement('div');
+                    row.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:2px 10px;';
+                    const k = document.createElement('div');
+                    k.style.color = '#94a3b8';
+                    k.textContent = prop.name;
+                    const v = document.createElement('div');
+                    v.style.wordBreak = 'break-word';
+                    v.textContent = prop.value;
+                    row.append(k, v);
+                    card.appendChild(row);
+                }
+            }
+            if (!element.psets.length) card.appendChild(line('Наборов свойств нет', 'color:#64748b;margin-top:6px;'));
+        }
+        this.container.appendChild(card);
+        this.ifcCard = card;
+    }
 
     private addRulerPoint(point: THREE.Vector3): void {
         if (this.rulerPoints.length === 2) this.clearRuler();
@@ -851,6 +993,7 @@ export class Model3DViewer implements ViewerHandle {
         this.renderer.domElement.removeEventListener('pointerdown', this.onRulerDown);
         this.renderer.domElement.removeEventListener('pointerup', this.onRulerUp);
         this.clearRuler();
+        this.clearSelection();
         this.renderer.domElement.remove();
         this.scene.clear();
     }
