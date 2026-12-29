@@ -5,6 +5,8 @@
  * бит 2 поля flags = 1 означает «скрыт».
  */
 
+import { compositeStack } from './blend.js';
+
 const SIGNATURE = 'Adobe Photoshop Document Data Block\0';
 
 function readStr(bytes, pos, len) {
@@ -85,6 +87,7 @@ async function parseLayerBlock(bytes, dv, start, end, canvasW, canvasH) {
             pos += 6;
         }
         // 'MIB8' + ключ режима наложения (в LE тоже задом наперёд)
+        const blend = keyOf(bytes, pos + 4).trim();
         pos += 8;
         const opacity = bytes[pos];
         const flags = bytes[pos + 2];
@@ -107,7 +110,7 @@ async function parseLayerBlock(bytes, dv, start, end, canvasW, canvasH) {
             const k = keyOf(bytes, pos + 4);
             const len = dv.getUint32(pos + 8, true);
             const dataPos = pos + 12;
-            if (k === 'luni') name = decodeUtf16le(bytes, dataPos + 4, len - 4);
+            if (k === 'luni') name = decodeUtf16le(bytes, dataPos + 4, len - 4).replace(/\0+$/, '');
             pos = dataPos + len + ((len & 1) ? 1 : 0);
         }
         pos = extraEnd;
@@ -115,6 +118,7 @@ async function parseLayerBlock(bytes, dv, start, end, canvasW, canvasH) {
             name,
             top, left, bottom, right,
             opacity,
+            blend,
             visible: !(flags & 2),
             channels: chans,
         });
@@ -176,34 +180,8 @@ async function parseLayerBlock(bytes, dv, start, end, canvasW, canvasH) {
     return { layers: records, width: W, height: H };
 }
 
-/** Собирает видимые слои в один RGBA-буфер размера холста (порядок записей PSD: первый — нижний). */
+/** Собирает видимые слои (с режимами наложения) в один RGBA-буфер размера холста. */
 export function compositeLayers(layers, width, height, visibility) {
-    const out = new Uint8ClampedArray(width * height * 4);
-    for (let i = 0; i < out.length; i += 4) { out[i + 3] = 0; }
-    // В записях PSD первый слой — нижний, поэтому накладываем по порядку
-    for (let li = 0; li < layers.length; li++) {
-        const rec = layers[li];
-        if (!visibility[li]) continue;
-        const { rgba, w, h, opacity } = rec;
-        const alphaScale = opacity / 255;
-        for (let y = 0; y < h; y++) {
-            const dy = rec.top + y;
-            if (dy < 0 || dy >= height) continue;
-            for (let x = 0; x < w; x++) {
-                const dx = rec.left + x;
-                if (dx < 0 || dx >= width) continue;
-                const si = (y * w + x) * 4;
-                const di = (dy * width + dx) * 4;
-                const sa = (rgba[si + 3] / 255) * alphaScale;
-                if (sa <= 0) continue;
-                const da = out[di + 3] / 255;
-                const oa = sa + da * (1 - sa);
-                for (let c = 0; c < 3; c++) {
-                    out[di + c] = oa > 0 ? ((rgba[si + c] * sa + out[di + c] * da * (1 - sa)) / oa) : 0;
-                }
-                out[di + 3] = oa * 255;
-            }
-        }
-    }
-    return out;
+    const visible = layers.filter((_, i) => visibility[i]);
+    return compositeStack(visible, width, height);
 }

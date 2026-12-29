@@ -5,6 +5,7 @@ export interface PsdLayerRecord {
     bottom: number;
     right: number;
     opacity: number;
+    blend: string;
     visible: boolean;
     rgba: Uint8ClampedArray;
     w: number;

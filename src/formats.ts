@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'dwfx' | 'emf' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'psd' | 'dwfx' | 'emf' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -170,13 +170,19 @@ export const FORMATS: FormatSpec[] = [
     { ext: 'avif', label: 'AVIF', kind: 'image', category: 'Документы', engine: 'браузер', status: 'ok' },
     {
         ext: 'tif', label: 'TIFF', kind: 'tiff', category: 'Документы',
-        engine: 'UTIF (JS) → PNG', status: 'warn',
-        hint: 'Открывается первая страница. Редкие варианты сжатия и многостраничные файлы могут не открыться полностью.',
+        engine: 'UTIF + слои и метаданные', status: 'ok',
     },
     {
         ext: 'tiff', label: 'TIFF', kind: 'tiff', category: 'Документы',
-        engine: 'UTIF (JS) → PNG', status: 'warn',
-        hint: 'Открывается первая страница. Редкие варианты сжатия и многостраничные файлы могут не открыться полностью.',
+        engine: 'UTIF + слои и метаданные', status: 'ok',
+    },
+    {
+        ext: 'psd', label: 'PSD', kind: 'psd', category: 'Документы',
+        engine: 'JS: слои, режимы наложения, метаданные', status: 'ok',
+    },
+    {
+        ext: 'psb', label: 'PSB', kind: 'psd', category: 'Документы',
+        engine: 'JS: слои, режимы наложения, метаданные', status: 'ok',
     },
 ];
 

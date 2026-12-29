@@ -526,6 +526,17 @@ export class App {
                     onStatus,
                 );
             }
+            case 'psd': {
+                const { openPsd } = await import('./viewers/psd');
+                return openPsd(
+                    host,
+                    await entry.file.arrayBuffer(),
+                    entry.name,
+                    entry.file.size,
+                    (blob) => this.objectUrl(blob),
+                    onStatus,
+                );
+            }
             case 'ole': {
                 if (entry.ext === 'dft') {
                     const dftBuffer = await entry.file.arrayBuffer();
