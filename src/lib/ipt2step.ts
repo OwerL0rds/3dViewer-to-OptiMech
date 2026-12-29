@@ -59,13 +59,23 @@ function getWorker(): Worker {
     return worker;
 }
 
+/**
+ * Адрес WASM-модуля считаем в основной странице: относительный BASE_URL ('./') внутри воркера
+ * разрешается от каталога assets/ и даёт несуществующий путь assets/vendor/ipt2step/ipt2step.js.
+ */
+const VENDOR_BASE = import.meta.env.VITE_VENDOR_BASE ?? 'vendor/';
+function ipt2stepModuleUrl(): string {
+    const relative = VENDOR_BASE ? `${VENDOR_BASE}ipt2step/ipt2step.js` : 'ipt2step.js';
+    return new URL(`${import.meta.env.BASE_URL}${relative}`, location.href).href;
+}
+
 function callWorker<T>(op: 'step' | 'placements', bytes: Uint8Array): Promise<T> {
     const id = ++seq;
     const target = getWorker();
     const buffer = bytes.slice().buffer;
     return new Promise<T>((resolve, reject) => {
         pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-        target.postMessage({ id, op, bytes: buffer }, [buffer]);
+        target.postMessage({ id, op, bytes: buffer, moduleUrl: ipt2stepModuleUrl() }, [buffer]);
     });
 }
 

@@ -10,20 +10,15 @@ type Ipt2StepModule = {
     inventor_placements: (input: Uint8Array) => string;
 };
 
-type Request = { id: number; op: 'step' | 'placements'; bytes: ArrayBuffer };
+type WorkerRequest = { id: number; op: 'step' | 'placements'; bytes: ArrayBuffer; moduleUrl: string };
 
-const VENDOR_BASE = import.meta.env.VITE_VENDOR_BASE ?? 'vendor/';
+// Адрес модуля приходит из основной страницы (см. ipt2step.ts): путь относительно воркера неверен
 let modulePromise: Promise<Ipt2StepModule> | null = null;
 
-function moduleUrl(): string {
-    const relative = VENDOR_BASE ? `${VENDOR_BASE}ipt2step/ipt2step.js` : 'ipt2step.js';
-    return new URL(`${import.meta.env.BASE_URL}${relative}`, self.location.href).href;
-}
-
-function loadModule(): Promise<Ipt2StepModule> {
+function loadModule(url: string): Promise<Ipt2StepModule> {
     if (!modulePromise) {
         modulePromise = (async () => {
-            const mod = (await import(/* @vite-ignore */ moduleUrl())) as Ipt2StepModule;
+            const mod = (await import(/* @vite-ignore */ url)) as Ipt2StepModule;
             await mod.default();
             return mod;
         })().catch((error) => {
@@ -39,10 +34,10 @@ function errorText(error: unknown): string {
     return (error as Error)?.message ?? String(error);
 }
 
-self.onmessage = async (event: MessageEvent<Request>) => {
-    const { id, op, bytes } = event.data;
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+    const { id, op, bytes, moduleUrl } = event.data;
     try {
-        const mod = await loadModule();
+        const mod = await loadModule(moduleUrl);
         const input = new Uint8Array(bytes);
         if (op === 'placements') {
             self.postMessage({ id, ok: true, data: mod.inventor_placements(input) });
