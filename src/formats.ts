@@ -149,7 +149,11 @@ export const FORMATS: FormatSpec[] = [
     },
     { ext: 'prt', label: 'Creo / NX Part', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP или IGES.' },
     { ext: 'asm', label: 'Creo Assembly', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в STEP.' },
-    { ext: 'skp', label: 'SketchUp', kind: 'unsupported', category: '3D-модели', status: 'no', hint: 'Экспорт в glTF/OBJ/DAE.' },
+    {
+        ext: 'skp', label: 'SketchUp', kind: 'model', category: '3D-модели',
+        engine: 'openskp (MIT, чтение без SketchUp)', status: 'ok',
+        hint: 'Файлы SketchUp 2017 и 2021+ (контейнер 2026). Геометрия, дерево компонентов и групп, слои, положение и атрибуты. Версии 2018–2020 не проверялись.',
+    },
     {
         ext: 'ifc', label: 'IFC (BIM)', kind: 'model', category: '3D-модели',
         engine: 'web-ifc (WebAssembly)', status: 'ok',
@@ -230,6 +234,11 @@ export function sniffFormat(head: Uint8Array, name = ''): string | null {
     if (firstBytes.startsWith('ISO-10303-21')) {
         const schema = ascii(0, 2048).toUpperCase();
         return schema.includes('IFC') ? 'ifc' : 'step';
+    }
+    // SketchUp: заголовок UTF-16LE «SketchUp Model» после BOM FF FE FF 0E
+    if (head[0] === 0xff && head[1] === 0xfe && head[2] === 0xff && head[3] === 0x0e) {
+        const utf16 = new TextDecoder('utf-16le').decode(head.subarray(4, Math.min(64, head.length)));
+        if (utf16.startsWith('SketchUp Model')) return 'skp';
     }
     if (head[0] === 0x50 && head[1] === 0x4b) {
         // ZIP-контейнер: 3MF содержит 3D/3dmodel.model

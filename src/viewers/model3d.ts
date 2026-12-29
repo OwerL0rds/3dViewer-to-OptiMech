@@ -67,6 +67,8 @@ export class Model3DViewer implements ViewerHandle {
     private rafId = 0;
     /* IFC: структура, свойства и группы по элементам */
     private ifc: { info: IfcInfo; groups: Map<number, THREE.Group> } | null = null;
+    /** Дерево сцены SketchUp (openskp), для панели структуры. */
+    private skpTree: import('openskp').InstanceNode | null = null;
     private selectedEmissive = new Map<THREE.MeshStandardMaterial, THREE.Color>();
     private ifcCard: HTMLElement | null = null;
 
@@ -194,6 +196,9 @@ export class Model3DViewer implements ViewerHandle {
             case 'ifc':
                 object = await this.parseIfc(data, onStatus);
                 break;
+            case 'skp':
+                object = await this.parseSkp(data, onStatus);
+                break;
             case 'step':
             case 'stp':
             case 'iges':
@@ -209,7 +214,7 @@ export class Model3DViewer implements ViewerHandle {
         }
 
         this.formatLabel = ext === 'assembly' ? 'IAM' : ext.toUpperCase();
-        this.rulerUnit = ['step', 'stp', 'iges', 'igs', 'brep', 'assembly'].includes(ext) ? 'мм' : 'ед.';
+        this.rulerUnit = ['step', 'stp', 'iges', 'igs', 'brep', 'assembly'].includes(ext) ? 'мм' : ext === 'skp' ? 'мм' : 'ед.';
         this.root.add(object);
         this.root.updateMatrixWorld(true);
 
@@ -707,6 +712,32 @@ export class Model3DViewer implements ViewerHandle {
 
         const sections: PanelSection[] = [{ title: 'Модель', items: model }];
 
+        if (this.skpTree) {
+            const lines: MetaItem[] = [];
+            const layers = new Set<string>();
+            let total = 0;
+            const walk = (node: import('openskp').InstanceNode, depth: number): void => {
+                total++;
+                if (node.layer) layers.add(node.layer);
+                if (lines.length < 60) {
+                    const name = node.name || node.definitionName || 'Компонент';
+                    lines.push({
+                        label: `${'\u2003'.repeat(depth)}${name}`,
+                        value: node.layer ? node.layer : '',
+                    });
+                }
+                for (const child of node.children) walk(child, depth + 1);
+            };
+            for (const child of this.skpTree.children) walk(child, 0);
+            sections.push({
+                title: `SketchUp: дерево (${total})`,
+                items: lines,
+                note: total > 60
+                    ? `Показаны первые 60 из ${total}. Колонка справа — слой. Слоёв в файле: ${layers.size}.`
+                    : `Колонка справа — слой. Слоёв в файле: ${layers.size}.`,
+            });
+        }
+
         if (this.ifc) {
             const info = this.ifc.info;
             const items: MetaItem[] = [];
@@ -738,6 +769,23 @@ export class Model3DViewer implements ViewerHandle {
             });
         }
         return sections;
+    }
+
+    /** SketchUp (.skp): дерево и геометрия читаются библиотекой openskp (MIT), сцена отдаётся как GLB в метрах. */
+    private async parseSkp(data: ArrayBuffer, onStatus: (text: string) => void): Promise<THREE.Object3D> {
+        onStatus('Чтение SketchUp…');
+        const { buildScene, toGLB } = await import('openskp');
+        const scene = buildScene(data);
+        if (!scene.bounds) throw new Error('В файле SketchUp нет геометрии');
+        this.skpTree = scene.sceneHierarchy;
+        onStatus('Сборка сцены…');
+        const glb = toGLB(scene, { textures: true });
+        const gltfScene = await this.parseGltf(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer);
+        // GLB в метрах; просмотрщик считает в миллиметрах, как и для IFC
+        const group = new THREE.Group();
+        group.add(gltfScene);
+        group.scale.setScalar(1000);
+        return group;
     }
 
     /* ------------------------------------------------------------- линейка */
