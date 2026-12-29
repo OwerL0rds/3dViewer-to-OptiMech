@@ -357,7 +357,7 @@ export class App {
             const text = el('div', 'file-text');
             text.appendChild(el('div', 'file-name', entry.name));
             const meta = el('div', 'file-meta');
-            const statusLabel = entry.spec.status === 'ok' ? '' : entry.spec.status === 'warn' ? ' · конвертация' : ' · не поддерживается';
+            const statusLabel = entry.spec.status === 'ok' ? '' : entry.spec.status === 'warn' ? ' · открывается в браузере' : ' · не поддерживается';
             meta.textContent = `${formatBytes(entry.size)}${statusLabel}`;
             text.appendChild(meta);
 
