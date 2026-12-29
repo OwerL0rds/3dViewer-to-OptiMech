@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@mlightcad/libredwg-web": "0.9.12",
+    "@rodeo.build/dgn": "0.2.0",
     "cfb": "1.2.2",
     "dxf-viewer": "1.0.51",
     "fflate": "0.8.4",

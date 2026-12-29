@@ -4,7 +4,7 @@
  */
 
 export type ViewerKind =
-    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'psd' | 'dwfx' | 'emf' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
+    | 'dxf' | 'dwg' | 'hpgl' | 'dxb' | 'dgn' | 'model' | 'step' | 'pdf' | 'image' | 'tiff' | 'psd' | 'dwfx' | 'emf' | 'ole' | 'inventor' | 'kompas' | 'unsupported';
 
 export type FormatStatus = 'ok' | 'warn' | 'no';
 
@@ -51,8 +51,9 @@ export const FORMATS: FormatSpec[] = [
         hint: 'DFT КОМПАС-3D: контуры, окружности и дуги читаются, размеры (габариты, Ø, R) добавляются автоматически. Надписи и размеры, нарисованные в КОМПАС, не переносятся.',
     },
     {
-        ext: 'dgn', label: 'MicroStation DGN', kind: 'unsupported', category: 'Чертежи', status: 'no',
-        hint: 'Экспортируйте из MicroStation в DXF (Файл → Экспорт → CAD) или в PDF.',
+        ext: 'dgn', label: 'MicroStation DGN', kind: 'dgn', category: 'Чертежи',
+        engine: 'DGN → DXF (@rodeo.build/dgn)', status: 'warn',
+        hint: 'V7 и V8 (до CONNECT): линии, полилинии, дуги, эллипсы, сплайны, тексты, точки, слои и цвета переводятся в DXF. Штриховка показана контурами без заливки. 3D-тела, растры и внешние ссылки не показываются.',
     },
     {
         ext: 'plt', label: 'HPGL / PLT', kind: 'hpgl', category: 'Чертежи',
@@ -257,6 +258,7 @@ export function sniffFormat(head: Uint8Array, name = ''): string | null {
 
     // расширение как последняя подсказка
     const ext = extOf(name);
+    if (ext === 'dgn') return 'dgn';
     return ext || null;
 }
 

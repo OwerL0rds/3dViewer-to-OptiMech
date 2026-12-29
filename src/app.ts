@@ -496,6 +496,22 @@ export class App {
                     ],
                 });
             }
+            case 'dgn': {
+                onStatus('Чтение MicroStation DGN…');
+                const { dgnToDxf } = await import('./converters/dgn');
+                const result = await dgnToDxf(new Uint8Array(await entry.file.arrayBuffer()), entry.name);
+                const url = this.objectUrl(new Blob([result.dxf], { type: 'text/plain;charset=utf-8' }));
+                const skippedTotal = Object.values(result.skipped).reduce((a, b) => a + b, 0);
+                const extraMeta: MetaItem[] = [
+                    { label: 'Конвертация', value: 'DGN → DXF' },
+                    { label: 'Версия DGN', value: result.version, mono: true },
+                    { label: 'Объектов', value: String(result.entities), mono: true },
+                    { label: 'Слоёв', value: String(result.layers), mono: true },
+                ];
+                if (result.contoursOnly) extraMeta.push({ label: 'Штриховок (контуры)', value: String(result.contoursOnly), mono: true });
+                if (skippedTotal) extraMeta.push({ label: 'Не показано', value: String(skippedTotal), mono: true });
+                return Dxf2DViewer.open(host, { url, onStatus, extraMeta });
+            }
             case 'dxb': {
                 const result = dxbToDxf(await entry.file.arrayBuffer());
                 const url = this.objectUrl(new Blob([result.dxf], { type: 'text/plain;charset=utf-8' }));
