@@ -83,8 +83,28 @@ async function api(path: string, init: RequestInit = {}, session: Session): Prom
     return fetch(`${SUPABASE_URL}${path}`, { ...init, headers });
 }
 
-function sanitizeName(name: string): string {
-    return name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'file';
+const CYR: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
+    н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch',
+    ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+/**
+ * Имя объекта в Storage: только латиница, цифры, «-», «_», «.».
+ * Supabase отклоняет ключи с кириллицей (400 InvalidKey), поэтому кириллица переводится в латиницу.
+ * Исходное имя файла сохраняется в таблице files и показывается пользователю.
+ */
+function storageKeyName(name: string): string {
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(name.slice(dot)) ? name.slice(dot).toLowerCase() : '';
+    const base = (dot > 0 && ext ? name.slice(0, dot) : name).toLowerCase();
+    const slug = [...base]
+        .map((ch) => (CYR[ch] !== undefined ? CYR[ch] : ch))
+        .join('')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 80) || 'file';
+    return slug + ext;
 }
 
 /** Роль пользователя: 'admin' может менять файлы, 'viewer' только смотреть. Без записи в таблице roles — viewer. */
@@ -102,7 +122,7 @@ export async function listFiles(session: Session): Promise<FileRow[]> {
 }
 
 export async function uploadFile(session: Session, file: File): Promise<void> {
-    const path = `${session.user_id}/${Date.now()}-${sanitizeName(file.name)}`;
+    const path = `${session.user_id}/${Date.now()}-${storageKeyName(file.name)}`;
     const up = await api(
         `/storage/v1/object/${BUCKET}/${path}`,
         { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'x-upsert': 'false' }, body: file },
